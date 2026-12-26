@@ -2219,12 +2219,21 @@
                 showMemberQrResultModal(false, 'Barcode Tidak Valid!', 'Barcode QRIS booking tidak ditemukan di daftar jadwal booking aktif.');
                 return;
             }
+            if (matched.verified || matched.qrUsed) {
+                showMemberQrResultModal(
+                    false,
+                    'Barcode Sudah Expired!',
+                    `Barcode QRIS milik ${matched.nama} (${matched.loket}) bersifat sekali pakai dan sudah pernah di-scan${matched.verifiedAt ? ` pada ${matched.verifiedAt}` : ''}. Tidak dapat digunakan lagi.`
+                );
+                return;
+            }
             if (target && matched.id !== target.id) {
                 showMemberQrResultModal(false, 'Barcode Tidak Cocok!', `QRIS ini milik ${matched.nama} (${matched.loket}), bukan ${target.nama} (${target.loket}).`);
                 return;
             }
 
             matched.verified = true;
+            matched.qrUsed = true;
             matched.verifiedAt = getNowWITA() + ' WITA';
             saveData();
             renderBookings();
@@ -2232,7 +2241,7 @@
             showMemberQrResultModal(
                 true,
                 'Booking Terverifikasi!',
-                `Jadwal ${matched.nama} (${matched.loket} • ${matched.jamMulai ? matched.jamMulai + ' WITA • ' : ''}${formatDurasi(matched.jam)}) berhasil diverifikasi melalui QRIS.`
+                `Jadwal ${matched.nama} (${matched.loket} • ${matched.jamMulai ? matched.jamMulai + ' WITA • ' : ''}${formatDurasi(matched.jam)}) berhasil diverifikasi melalui QRIS. Barcode ini sekarang tidak dapat digunakan lagi (expired).`
             );
             currentScanBookingId = null;
         }
@@ -2261,7 +2270,7 @@
                 const tglLabel = b.tanggal ? formatTanggalBooking(b.tanggal) : '-';
                 const jamMulaiLabel = b.jamMulai ? `${b.jamMulai} WITA` : '';
                 const verifiedBadge = b.verified
-                    ? `<span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold text-[9px]">TERVERIFIKASI</span>`
+                    ? `<span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold text-[9px]">TERVERIFIKASI (EXPIRED)</span>`
                     : `<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold text-[9px]">BELUM SCAN</span>`;
                 return `
                     <div class="bg-slate-900/70 border ${b.verified ? 'border-emerald-500/40' : 'border-slate-700'} rounded-xl p-3 space-y-2.5 text-xs">
@@ -2277,8 +2286,8 @@
                             </div>
                         </div>
                         <div class="flex items-center gap-1.5 pt-1 border-t border-slate-700/60">
-                            <button onclick="openBookingScannerModal(${b.id})" class="flex-1 px-2.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/40 text-indigo-300 border border-indigo-500/30 text-[11px] font-semibold transition-all flex items-center justify-center gap-1" title="Buka Kamera Scan QRIS Booking Penyewa">
-                                <i class="ph-bold ph-camera"></i> Scan QRIS
+                            <button onclick="openBookingScannerModal(${b.id})" ${b.verified ? 'disabled class="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-700 text-slate-400 cursor-not-allowed text-[11px] font-semibold flex items-center justify-center gap-1"' : 'class="flex-1 px-2.5 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/40 text-indigo-300 border border-indigo-500/30 text-[11px] font-semibold transition-all flex items-center justify-center gap-1"'} title="${b.verified ? 'Barcode sudah dipakai / expired' : 'Buka Kamera Scan QRIS Booking Penyewa'}">
+                                <i class="ph-bold ${b.verified ? 'ph-check-circle' : 'ph-camera'}"></i> ${b.verified ? 'QR Expired' : 'Scan QRIS'}
                             </button>
                             <button onclick="printBookingReceipt(${b.id})" class="px-2 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/40 text-blue-400 border border-blue-500/30 text-[11px] font-semibold transition-all flex items-center gap-1" title="Cetak Nomor Booking">
                                 <i class="ph-bold ph-printer"></i>
