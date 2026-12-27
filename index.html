@@ -1074,7 +1074,6 @@
     <script>
         const GOOGLE_SHEETS_API_URL = 'https://script.google.com/macros/s/AKfycbweVglZy3NqqpZwcSYcAF2YVTGsbok59AZxMTDM0yJ8sCg8UBPhGBE7P_ds_L1C-wKD/exec';
 
-        // Perbaikan: Inisialisasi currentUser dari sessionStorage agar tidak ReferenceError
         let currentUser = null;
         try {
             const savedUser = sessionStorage.getItem('melisaps_user');
@@ -1083,7 +1082,6 @@
             currentUser = null;
         }
 
-        // Perbaikan: Fungsi toggle visibility password login
         function togglePasswordVisibility() {
             const passInput = document.getElementById('login-pass');
             const eyeIcon = document.getElementById('pass-eye-icon');
@@ -1097,7 +1095,6 @@
             }
         }
 
-        // Perbaikan: Helper Web Audio Context & TTS fallback
         let sharedAudioCtx = null;
         function getAudioCtx() {
             try {
@@ -1342,7 +1339,6 @@
             }
         }
 
-        // Helper hapus foto bukti booking dari Google Drive saat terjadi pembatalan
         async function deleteBookingImageFromDrive(bookingOrCancel) {
             if (!GOOGLE_SHEETS_API_URL || !bookingOrCancel) return;
             const fileId = bookingOrCancel.bookingImageFileId || '';
@@ -1367,8 +1363,6 @@
             }
         }
 
-        // Saat admin menekan Tutup / Selesai refund, hapus nominal & keterangan DP dari Total Omset dan Laporan & Tagihan
-        // serta otomatis hapus foto booking dari Google Drive
         function dismissCancelledBookingNotif(id) {
             const target = cancelledBookings.find(c => String(c.id) === String(id));
             if (target) {
@@ -1379,11 +1373,7 @@
 
                 historyTx = historyTx.filter(tx => {
                     if (!tx) return true;
-
-                    // 1. Cocokkan langsung berdasarkan ID transaksi DP yang tersimpan di booking
-                    if (target.dpTxId && Number(tx.id) === Number(target.dpTxId)) {
-                        return false;
-                    }
+                    if (target.dpTxId && Number(tx.id) === Number(target.dpTxId)) return false;
 
                     const txKode = String(tx.kodeBooking || '').replace(/^#/, '').trim().toLowerCase();
                     const txNama = String(tx.nama || '').trim().toLowerCase();
@@ -1396,24 +1386,17 @@
                         txJenisPs.includes('dp booking')
                     );
 
-                    // 2. Cocokkan berdasarkan kode booking pada transaksi DP
                     if (normalizedKode && isDpTx && (
                         txKode === normalizedKode ||
                         txNama.includes(`#${normalizedKode}`) ||
                         txNama.includes(normalizedKode) ||
                         txMakanan.includes(`#${normalizedKode}`) ||
                         txMakanan.includes(normalizedKode)
-                    )) {
-                        return false;
-                    }
+                    )) return false;
 
-                    // 3. Fallback jika kodeBooking tidak tercatat di objek lama
                     if (isDpTx && normalizedNama && txNama.includes(normalizedNama)) {
-                        if (targetDp <= 0 || Number(tx.grandTotal || tx.biayaRental || 0) === targetDp) {
-                            return false;
-                        }
+                        if (targetDp <= 0 || Number(tx.grandTotal || tx.biayaRental || 0) === targetDp) return false;
                     }
-
                     return true;
                 });
             }
@@ -1621,7 +1604,7 @@
             showToast('Anda telah keluar dari sistem.', 'info');
         }
 
-        // ==================== PENGATURAN SUARA (KOMPATIBEL MEDIAN.CO) ====================
+        // ==================== PENGATURAN SUARA ====================
         const DEFAULT_SOUND_SETTINGS = {
             muteAll: false,
             volTx: 100,
@@ -1725,18 +1708,90 @@
                 const ctx = getAudioCtx();
                 if (!ctx) return;
                 const now = ctx.currentTime;
-                const osc = ctx.createOscillator();
-                const gain = ctx.createGain();
-                osc.type = 'sine';
-                osc.frequency.setValueAtTime(1320, now);
-                osc.frequency.exponentialRampToValueAtTime(990, now + 0.35);
-                gain.gain.setValueAtTime(0.001, now);
-                gain.gain.exponentialRampToValueAtTime(Math.min(0.35, 0.25 * vol), now + 0.02);
-                gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
-                osc.connect(gain);
-                gain.connect(ctx.destination);
-                osc.start(now);
-                osc.stop(now + 0.48);
+                // Suara bel resepsionis (double-ping jernih)
+                [0, 0.22].forEach((offset, idx) => {
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = 'sine';
+                    const freq = idx === 0 ? 1567.98 : 1318.51; // G6 -> E6
+                    osc.frequency.setValueAtTime(freq, now + offset);
+                    gain.gain.setValueAtTime(0.001, now + offset);
+                    gain.gain.exponentialRampToValueAtTime(Math.min(0.35, 0.28 * vol), now + offset + 0.015);
+                    gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.65);
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start(now + offset);
+                    osc.stop(now + offset + 0.7);
+                });
+            } catch (e) {}
+        }
+
+        function playAirportChime(loketName = 'Loket 1') {
+            if (soundSettings.muteAll) return;
+            const loketMultiplier = (typeof soundSettings.loketVolumes[loketName] === 'number' ? soundSettings.loketVolumes[loketName] : 100) / 100;
+            const vol = (soundSettings.volVoice / 100) * loketMultiplier;
+            if (vol <= 0) return;
+
+            try {
+                const ctx = getAudioCtx();
+                if (!ctx) return;
+                const now = ctx.currentTime;
+                // Chime bandara klasik (Ding-Dong-Ding: G4 -> E4 -> C4)
+                const notes = [
+                    { freq: 392.00, start: 0.0, dur: 0.55 },
+                    { freq: 329.63, start: 0.35, dur: 0.55 },
+                    { freq: 261.63, start: 0.70, dur: 0.90 }
+                ];
+                notes.forEach(n => {
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(n.freq, now + n.start);
+                    gain.gain.setValueAtTime(0.001, now + n.start);
+                    gain.gain.exponentialRampToValueAtTime(Math.min(0.35, 0.26 * vol), now + n.start + 0.03);
+                    gain.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur);
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start(now + n.start);
+                    osc.stop(now + n.start + n.dur + 0.05);
+                });
+            } catch (e) {}
+        }
+
+        function playCashRegisterSound() {
+            if (soundSettings.muteAll) return;
+            const vol = (soundSettings.volTx || 100) / 100;
+            if (vol <= 0) return;
+
+            try {
+                const ctx = getAudioCtx();
+                if (!ctx) return;
+                const now = ctx.currentTime;
+                // Suara mesin kasir (cha-ching!)
+                const osc1 = ctx.createOscillator();
+                const gain1 = ctx.createGain();
+                osc1.type = 'square';
+                osc1.frequency.setValueAtTime(1046.5, now); // C6
+                osc1.frequency.exponentialRampToValueAtTime(1318.5, now + 0.06); // E6
+                gain1.gain.setValueAtTime(0.001, now);
+                gain1.gain.exponentialRampToValueAtTime(Math.min(0.18, 0.14 * vol), now + 0.01);
+                gain1.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+                osc1.connect(gain1);
+                gain1.connect(ctx.destination);
+                osc1.start(now);
+                osc1.stop(now + 0.14);
+
+                const osc2 = ctx.createOscillator();
+                const gain2 = ctx.createGain();
+                osc2.type = 'sine';
+                osc2.frequency.setValueAtTime(2093.0, now + 0.09); // C7
+                gain2.gain.setValueAtTime(0.001, now + 0.09);
+                gain2.gain.exponentialRampToValueAtTime(Math.min(0.32, 0.25 * vol), now + 0.105);
+                gain2.gain.exponentialRampToValueAtTime(0.0001, now + 0.65);
+                osc2.connect(gain2);
+                gain2.connect(ctx.destination);
+                osc2.start(now + 0.09);
+                osc2.stop(now + 0.68);
             } catch (e) {}
         }
 
@@ -1803,10 +1858,10 @@
         }
 
         function speakLoketReminder(loketName, text) {
-            playReceptionistBell(loketName);
+            playAirportChime(loketName);
             setTimeout(() => {
                 routeSoundToLoketSpeaker(loketName, text);
-            }, 350);
+            }, 1150);
         }
 
         const notifiedThresholds = {};
@@ -1847,6 +1902,7 @@
         let currentScanBookingId = null;
         let tvModalInterval = null;
         let currentResumeSavedId = null;
+        let currentMoveRentalId = null;
 
         function formatRupiah(angka) {
             return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(angka);
@@ -2053,7 +2109,6 @@
             window.print();
         }
 
-        // Membuat gambar PNG kartu bukti booking untuk disimpan ke galeri perangkat & Google Drive
         function generateBookingImageDataUrl(b) {
             return new Promise((resolve) => {
                 const loketNum = parseInt(String(b.loket || '').replace('Loket ', ''), 10) || 0;
@@ -2141,7 +2196,6 @@
             });
         }
 
-        // Tombol Simpan: simpan otomatis ke galeri perangkat + upload otomatis ke Google Drive + simpan link di Google Sheets
         async function saveBookingImage(id) {
             const b = bookings.find(item => String(item.id) === String(id));
             if (!b) return;
@@ -2155,7 +2209,6 @@
                 showToast('Menyimpan bukti booking ke galeri & Google Drive...', 'info');
                 const dataUrl = await generateBookingImageDataUrl(b);
 
-                // 1. Unduh otomatis ke galeri / perangkat
                 const link = document.createElement('a');
                 link.href = dataUrl;
                 link.download = filename;
@@ -2163,7 +2216,6 @@
                 link.click();
                 document.body.removeChild(link);
 
-                // 2. Upload otomatis ke Google Drive & simpan link ke Google Sheets
                 if (GOOGLE_SHEETS_API_URL) {
                     const res = await fetch(GOOGLE_SHEETS_API_URL, {
                         method: 'POST',
@@ -2198,9 +2250,7 @@
 
         function deleteBooking(id) {
             const target = bookings.find(item => String(item.id) === String(id));
-            if (target) {
-                deleteBookingImageFromDrive(target);
-            }
+            if (target) deleteBookingImageFromDrive(target);
             bookings = bookings.filter(item => String(item.id) !== String(id));
             saveData(); renderBookings(); showToast('Booking dihapus & foto di Google Drive otomatis terhapus.', 'info');
         }
@@ -2410,6 +2460,1489 @@
             document.getElementById('tv-detail-modal').classList.remove('flex');
         }
 
+        // ==================== LOGIKA PINDAH LOKET (PAUSE WAKTU) ====================
+        function openMoveLoketModal(rentalId) {
+            const rental = activeRentals.find(r => r.id === rentalId);
+            if (!rental) return;
+
+            currentMoveRentalId = rentalId;
+            if (rental.isPaid && rental.startTimestamp && !rental.isPaused) {
+                const endTs = rental.startTimestamp + (rental.jam * 60 * 60 * 1000);
+                rental.pausedRemainingMs = Math.max(0, endTs - Date.now());
+                rental.isPaused = true;
+                saveData();
+                renderActiveRentals();
+                renderTVControls();
+            }
+
+            closeTVModal();
+
+            const remMs = rental.isPaused
+                ? (rental.pausedRemainingMs || 0)
+                : (rental.jam * 60 * 60 * 1000);
+            document.getElementById('move-loket-paused-time').textContent = formatCountdown(remMs);
+            document.getElementById('move-loket-nama').textContent = rental.nama;
+            document.getElementById('move-loket-asal').textContent = `${rental.loket} (${rental.jenisPS})`;
+
+            const selectEl = document.getElementById('move-loket-target');
+            let opts = '';
+            for (let i = 1; i <= 10; i++) {
+                const lName = `Loket ${i}`;
+                const psType = i <= 5 ? 'PS 3' : 'PS 4';
+                const isSame = lName === rental.loket;
+                const isOccupied = activeRentals.some(r => r.loket === lName);
+                opts += `<option value="${lName}" ${(isSame || isOccupied) ? 'disabled class="text-slate-500"' : ''}>${lName} (${psType})${isSame ? ' - Loket Saat Ini' : isOccupied ? ' - Terisi' : ''}</option>`;
+            }
+            selectEl.innerHTML = opts;
+            const firstAvailable = Array.from(selectEl.options).find(o => !o.disabled);
+            if (firstAvailable) selectEl.value = firstAvailable.value;
+
+            updateMoveLoketFeePreview();
+
+            const modal = document.getElementById('move-loket-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function updateMoveLoketFeePreview() {
+            const rental = activeRentals.find(r => r.id === currentMoveRentalId);
+            const feeBox = document.getElementById('move-loket-fee-box');
+            const feeAmount = document.getElementById('move-loket-fee-amount');
+            if (!rental || !feeBox || !feeAmount) return;
+
+            const targetLoket = document.getElementById('move-loket-target').value;
+            const targetNum = parseInt(targetLoket.replace('Loket ', '')) || 1;
+            const targetPS = targetNum <= 5 ? 'PS 3' : 'PS 4';
+            const remMs = rental.isPaused ? (rental.pausedRemainingMs || 0) : (rental.jam * 60 * 60 * 1000);
+            const sisaJam = remMs / (60 * 60 * 1000);
+
+            let diffFee = 0;
+            if (rental.jenisPS === 'PS 3' && targetPS === 'PS 4') {
+                const selisihPerJam = TARIF_PS['PS 4'] - TARIF_PS['PS 3'];
+                diffFee = Math.round(Math.ceil(sisaJam * 2) / 2 * selisihPerJam);
+            }
+
+            if (diffFee > 0) {
+                feeBox.classList.remove('hidden');
+                feeAmount.textContent = formatRupiah(diffFee);
+            } else {
+                feeBox.classList.add('hidden');
+                feeAmount.textContent = 'Rp 0';
+            }
+        }
+
+        function cancelMoveLoket() {
+            const rental = activeRentals.find(r => r.id === currentMoveRentalId);
+            if (rental && rental.isPaused) {
+                const remMs = rental.pausedRemainingMs || 0;
+                rental.startTimestamp = Date.now();
+                rental.jam = remMs / (60 * 60 * 1000);
+                rental.isPaused = false;
+                delete rental.pausedRemainingMs;
+                saveData();
+                renderActiveRentals();
+                renderTVControls();
+            }
+            currentMoveRentalId = null;
+            const modal = document.getElementById('move-loket-modal');
+            if (modal) {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }
+            showToast('Pindah loket dibatalkan, waktu mundur dilanjutkan.', 'info');
+        }
+
+        function confirmMoveLoket() {
+            const rental = activeRentals.find(r => r.id === currentMoveRentalId);
+            if (!rental) return;
+
+            const targetLoket = document.getElementById('move-loket-target').value;
+            if (!targetLoket || activeRentals.some(r => r.loket === targetLoket)) {
+                showToast('Pilih loket tujuan yang sedang kosong.', 'error');
+                return;
+            }
+
+            const oldLoket = rental.loket;
+            const oldPS = rental.jenisPS;
+            const targetNum = parseInt(targetLoket.replace('Loket ', '')) || 1;
+            const targetPS = targetNum <= 5 ? 'PS 3' : 'PS 4';
+            const remMs = rental.isPaused ? (rental.pausedRemainingMs || 0) : (rental.jam * 60 * 60 * 1000);
+            const sisaJam = remMs / (60 * 60 * 1000);
+
+            let diffFee = 0;
+            if (oldPS === 'PS 3' && targetPS === 'PS 4') {
+                const selisihPerJam = TARIF_PS['PS 4'] - TARIF_PS['PS 3'];
+                diffFee = Math.round(Math.ceil(sisaJam * 2) / 2 * selisihPerJam);
+            }
+
+            kantinOrders.forEach(o => {
+                if (o.loket === oldLoket) {
+                    o.loket = targetLoket;
+                }
+            });
+
+            if (tvStatus[oldLoket]) {
+                tvStatus[targetLoket] = tvStatus[oldLoket];
+                delete tvStatus[oldLoket];
+            }
+
+            rental.loket = targetLoket;
+            rental.jenisPS = targetPS;
+            if (diffFee > 0) {
+                rental.tarifTambahan = (rental.tarifTambahan || 0) + diffFee;
+                rental.keteranganTambahan = [
+                    rental.keteranganTambahan || '',
+                    `Pindah ${oldLoket} ke ${targetLoket}`
+                ].filter(Boolean).join(' • ');
+                syncExtraFeeToHistory(rental, 'tambahan', diffFee, `Tarif Tambahan: Pindah ${oldLoket} (${oldPS}) ke ${targetLoket} (${targetPS})`);
+                playCashRegisterSound();
+            } else {
+                rental.keteranganTambahan = [
+                    rental.keteranganTambahan || '',
+                    `Pindah ${oldLoket} ke ${targetLoket}`
+                ].filter(Boolean).join(' • ');
+            }
+
+            if (rental.isPaused) {
+                rental.startTimestamp = Date.now();
+                rental.jam = remMs / (60 * 60 * 1000);
+                rental.isPaused = false;
+                delete rental.pausedRemainingMs;
+            }
+
+            currentMoveRentalId = null;
+            const modal = document.getElementById('move-loket-modal');
+            if (modal) {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }
+
+            saveData();
+            renderActiveRentals();
+            renderTVControls();
+            renderBookings();
+            renderKantinOrders();
+            renderHistory();
+            updateRentalPreview();
+            updateKantinLoketOptions();
+            showToast(`${rental.nama} berhasil pindah dari ${oldLoket} ke ${targetLoket}. Waktu mundur dilanjutkan!`, 'success');
+        }
+
+        function forceEmptyLoket(loketName) {
+            activeRentals = activeRentals.filter(r => r.loket !== loketName);
+            delete tvStatus[loketName];
+            kantinOrders = kantinOrders.filter(o => o.loket !== loketName);
+            saveData();
+            renderActiveRentals();
+            renderTVControls();
+            renderBookings();
+            renderKantinOrders();
+            updateRentalPreview();
+            updateKantinLoketOptions();
+            closeTVModal();
+            speakLoketReminder(loketName, `${loketName} telah kosong siap untuk dimainkan.`);
+            showToast(`${loketName} berhasil dikosongkan.`, 'info');
+        }
+
+        function renderTVControls() {
+            const grid = document.getElementById('tv-control-grid');
+            if (!grid) return;
+            let html = '';
+            for (let i = 1; i <= 10; i++) {
+                const loketName = `Loket ${i}`;
+                const psType = i <= 5 ? 'PS 3' : 'PS 4';
+                const active = activeRentals.find(r => r.loket === loketName);
+                const lastTx = tvStatus[loketName];
+
+                if (active) {
+                    const statusBadge = active.isPaid
+                        ? '<span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 text-[10px] font-semibold">AKTIF</span>'
+                        : '<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 text-[10px] font-semibold">BELUM BAYAR</span>';
+                    const borderClass = active.isPaid ? 'border-emerald-500/50' : 'border-amber-500/50';
+                    html += `
+                        <button type="button" onclick="openTVDetailModal('${loketName}')" class="text-left bg-slate-800 hover:bg-slate-700/80 border ${borderClass} rounded-xl p-3 text-xs transition-all">
+                            <div class="flex justify-between items-center mb-1">
+                                <span class="font-bold text-white">${loketName}</span>
+                                ${statusBadge}
+                            </div>
+                            <div class="text-[10px] text-slate-400 mb-1">${psType} • ${active.nama}</div>
+                            <div class="text-slate-300">Mulai: ${active.waktuMulai}</div>
+                            <div class="text-slate-300">Durasi: ${formatDurasi(active.jam)}</div>
+                        </button>
+                    `;
+                } else if (lastTx) {
+                    html += `
+                        <button type="button" onclick="openTVDetailModal('${loketName}')" class="text-left bg-slate-800/80 hover:bg-slate-700/80 border border-blue-500/40 rounded-xl p-3 text-xs transition-all">
+                            <div class="flex justify-between items-center mb-1">
+                                <span class="font-bold text-white">${loketName}</span>
+                                <span class="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-400 text-[10px] font-semibold">TERBAYAR</span>
+                            </div>
+                            <div class="text-[10px] text-slate-400 mb-1">${psType} • ${lastTx.nama}</div>
+                            <div class="text-slate-300">Waktu: ${lastTx.waktuMulai} - ${lastTx.waktuSelesai}</div>
+                            <div class="text-emerald-400 font-bold mt-1">${formatRupiah(lastTx.grandTotal)}</div>
+                        </button>
+                    `;
+                } else {
+                    html += `
+                        <button type="button" onclick="openTVDetailModal('${loketName}')" class="text-left bg-slate-900/60 hover:bg-slate-800/80 border border-slate-700/60 rounded-xl p-3 text-xs opacity-70 transition-all">
+                            <div class="flex justify-between items-center mb-1">
+                                <span class="font-bold text-slate-300">${loketName}</span>
+                                <span class="px-1.5 py-0.5 rounded bg-slate-700 text-slate-400 text-[10px]">KOSONG</span>
+                            </div>
+                            <div class="text-[10px] text-slate-500">${psType}</div>
+                            <div class="text-slate-500 mt-1">-</div>
+                        </button>
+                    `;
+                }
+            }
+            grid.innerHTML = html;
+        }
+
+        // ==================== KARTU STATUS LOKET & PENYEWA AKTIF ====================
+        function renderActiveRentals() {
+            const container = document.getElementById('active-rentals-container');
+            const badge = document.getElementById('badge-aktif-count');
+            if (badge) badge.textContent = `${activeRentals.length} Aktif`;
+            if (!container) return;
+
+            if (activeRentals.length === 0) {
+                container.innerHTML = `
+                    <div class="col-span-full bg-slate-800/50 border border-dashed border-slate-700 rounded-2xl p-10 text-center">
+                        <i class="ph ph-game-controller text-5xl text-slate-600 mb-3"></i>
+                        <p class="text-slate-400 font-medium">Belum ada penyewa aktif saat ini.</p>
+                        <p class="text-xs text-slate-500 mt-1">Gunakan form di sebelah kiri untuk menambahkan penyewa baru.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            container.innerHTML = activeRentals.map(r => {
+                const ordersForLoket = kantinOrders.filter(o => o.loket === r.loket);
+                const uniqueOrders = getUniqueKantinOrdersForRental(r);
+                const totalKantinCount = r.isPaid ? (r.hasAddedMoreOrders ? ordersForLoket.length : 0) : uniqueOrders.length;
+                const totalKantin = r.isPaid ? (r.hasAddedMoreOrders ? ordersForLoket.reduce((sum, item) => sum + item.harga, 0) : 0) : uniqueOrders.reduce((sum, item) => sum + item.harga, 0);
+                const tarifTambahan = r.tarifTambahan || 0;
+                const tarifTambahanWaktu = r.tarifTambahanWaktu || 0;
+                const pendingKantinTotal = ordersForLoket.reduce((sum, item) => sum + item.harga, 0);
+                const grandTotal = r.isPaid
+                    ? (pendingKantinTotal + tarifTambahan + tarifTambahanWaktu)
+                    : (r.biayaRental + tarifTambahan + tarifTambahanWaktu + totalKantin);
+                const badgeColor = r.jenisPS === 'PS 3' ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30' : 'bg-indigo-500/20 text-indigo-400 border-indigo-500/30';
+
+                return `
+                    <div onclick="openRentalDetailModal(${r.id})" class="cursor-pointer bg-slate-800 rounded-2xl p-5 border border-slate-700 shadow-lg flex flex-col justify-between hover:border-blue-500/60 transition-all">
+                        <div>
+                            <div class="flex items-start justify-between mb-3">
+                                <div>
+                                    <span class="text-xs font-bold text-slate-400 uppercase tracking-wider">${r.loket}</span>
+                                    <h3 class="text-lg font-bold text-white leading-tight">${r.nama}</h3>
+                                </div>
+                                <span class="text-xs font-bold px-2.5 py-1 rounded-lg border ${badgeColor}">${r.jenisPS}</span>
+                            </div>
+
+                            <div class="space-y-2 text-sm bg-slate-900/60 p-3 rounded-xl border border-slate-700/50 mb-4">
+                                <div class="flex justify-between">
+                                    <span class="text-slate-400">Mulai / Durasi</span>
+                                    <span class="text-white font-medium">${r.waktuMulai} • ${formatDurasi(r.jam)}</span>
+                                </div>
+                                <div class="flex justify-between">
+                                    <span class="text-slate-400">Biaya Rental${r.isPaid ? ' (Lunas)' : ''}</span>
+                                    <span class="text-slate-200 font-medium ${r.isPaid ? 'line-through text-slate-500' : ''}">${formatRupiah(r.biayaRental)}</span>
+                                </div>
+                                ${tarifTambahan > 0 ? `
+                                <div class="flex justify-between text-xs text-amber-300">
+                                    <span>Tarif Tambahan</span>
+                                    <span class="font-medium">${formatRupiah(tarifTambahan)}</span>
+                                </div>
+                                ` : ''}
+                                ${tarifTambahanWaktu > 0 ? `
+                                <div class="flex justify-between text-xs text-cyan-300">
+                                    <span>Tarif Tambahan Waktu</span>
+                                    <span class="font-medium">${formatRupiah(tarifTambahanWaktu)}</span>
+                                </div>
+                                ` : ''}
+                                <div class="flex justify-between">
+                                    <span class="text-slate-400">Kantin (${totalKantinCount} item)</span>
+                                    <span class="text-amber-400 font-medium">${formatRupiah(totalKantin)}</span>
+                                </div>
+                                <div class="border-t border-slate-700 pt-2 flex justify-between items-center">
+                                    <span class="text-slate-300 font-semibold">${r.isPaid ? 'Subtotal Pesanan Baru' : 'Total Sementara'}</span>
+                                    <span class="text-base font-bold text-emerald-400">${formatRupiah(grandTotal)}</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="flex flex-wrap gap-2">
+                            <div onclick="event.stopPropagation()" class="flex-1 flex items-center gap-1 bg-slate-900/80 border border-slate-700 rounded-xl p-1">
+                                <input type="number" id="custom-min-${r.id}" min="1" max="59" step="1" placeholder="Mnt"
+                                    class="w-12 bg-slate-950 border border-slate-700 rounded-lg px-1.5 py-1.5 text-xs text-white text-center focus:outline-none focus:ring-1 focus:ring-cyan-500">
+                                <button onclick="addCustomMinutes(${r.id})" class="flex-1 bg-cyan-600/80 hover:bg-cyan-500 text-white text-[11px] font-semibold py-1.5 px-2 rounded-lg transition-all whitespace-nowrap">
+                                    + Mnt
+                                </button>
+                            </div>
+                            <button onclick="event.stopPropagation(); addOneHour(${r.id})" class="flex-1 bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold py-2.5 rounded-xl transition-all flex items-center justify-center gap-1">
+                                <i class="ph-bold ph-plus"></i> 1 Jam
+                            </button>
+                            ${r.isPaid ? `
+                            <button onclick="event.stopPropagation(); addMoreKantinOrder('${r.loket}')" class="w-full bg-amber-600/20 hover:bg-amber-600/30 text-amber-400 border border-amber-500/30 text-xs font-semibold py-2 rounded-xl transition-all flex items-center justify-center gap-1.5">
+                                <i class="ph-bold ph-plus-circle"></i> Tambah Pesanan Lainnya
+                            </button>
+                            ${((r.hasAddedMoreOrders && ordersForLoket.length > 0) || tarifTambahan > 0 || tarifTambahanWaktu > 0) ? `
+                            <button onclick="event.stopPropagation(); openCheckoutModal(${r.id})" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold py-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-600/20">
+                                <i class="ph-bold ph-check"></i> ${(tarifTambahan > 0 || tarifTambahanWaktu > 0) && ordersForLoket.length === 0 ? 'Bayar Tarif Tambahan' : 'Bayar Tagihan Baru'}
+                            </button>
+                            ` : `
+                            <div class="w-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-xs font-semibold py-2.5 rounded-xl flex items-center justify-center gap-1.5">
+                                <i class="ph-fill ph-check-circle"></i> Sedang Aktif
+                            </div>
+                            `}
+                            ` : `
+                            <button onclick="event.stopPropagation(); deleteActiveRental(${r.id})" class="w-full bg-rose-600/20 hover:bg-rose-600/30 text-rose-400 border border-rose-500/30 text-xs font-semibold py-2 rounded-xl transition-all flex items-center justify-center gap-1.5">
+                                <i class="ph-bold ph-trash"></i> Hapus Pesanan
+                            </button>
+                            <button onclick="event.stopPropagation(); openCheckoutModal(${r.id})" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold py-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-600/20">
+                                <i class="ph-bold ph-check"></i> Selesai &amp; Bayar
+                            </button>
+                            `}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function addMoreKantinOrder(loketName) {
+            const rental = activeRentals.find(r => r.loket === loketName);
+            if (rental) {
+                rental.hasAddedMoreOrders = true;
+                saveData();
+                renderActiveRentals();
+            }
+            switchTab('kantin');
+            updateKantinLoketOptions();
+            const select = document.getElementById('kantin-loket');
+            if (select) select.value = loketName;
+            const input = document.getElementById('jenis-makanan');
+            if (input) input.focus();
+            showToast(`Silakan tambahkan pesanan kantin untuk ${loketName}.`, 'info');
+        }
+
+        function openRentalDetailModal(id) {
+            const rental = activeRentals.find(r => r.id === id);
+            if (!rental) return;
+
+            const orders = rental.isPaid ? (rental.hasAddedMoreOrders ? kantinOrders.filter(o => o.loket === rental.loket) : []) : getUniqueKantinOrdersForRental(rental);
+            const totalKantin = orders.reduce((sum, item) => sum + item.harga, 0);
+            const tarifTambahan = rental.tarifTambahan || 0;
+            const tarifTambahanWaktu = rental.tarifTambahanWaktu || 0;
+            const grandTotal = rental.isPaid ? (tarifTambahan + tarifTambahanWaktu + totalKantin) : (rental.biayaRental + tarifTambahan + tarifTambahanWaktu + totalKantin);
+
+            document.getElementById('rental-detail-title').textContent = `${rental.loket} • ${rental.nama}`;
+            document.getElementById('rental-detail-subtitle').textContent = `${rental.jenisPS} • Mulai ${rental.waktuMulai} • Durasi ${formatDurasi(rental.jam)}`;
+
+            const ordersHtml = orders.length > 0
+                ? orders.map(o => `
+                    <div class="flex items-center justify-between py-2 border-b border-slate-700/50 last:border-0">
+                        <span class="text-slate-200 flex items-center gap-2">
+                            <i class="ph-fill ph-fork-knife text-amber-400"></i>
+                            <span>
+                                ${o.jenis}
+                                ${o.keterangan ? `<span class="block text-[11px] text-slate-400 italic">Ket: ${o.keterangan}</span>` : ''}
+                            </span>
+                        </span>
+                        <span class="text-amber-400 font-semibold">${formatRupiah(o.harga)}</span>
+                    </div>
+                `).join('')
+                : `<div class="text-slate-500 italic text-xs py-2 text-center">Belum ada pesanan makanan/minuman untuk loket ini.</div>`;
+
+            document.getElementById('rental-detail-body').innerHTML = `
+                <div class="bg-slate-900/60 p-4 rounded-xl border border-slate-700/60 space-y-2">
+                    <div class="flex justify-between"><span class="text-slate-400">Nama Penyewa</span><span class="text-white font-semibold">${rental.nama}</span></div>
+                    <div class="flex justify-between"><span class="text-slate-400">Konsol &amp; Loket</span><span class="text-white">${rental.jenisPS} (${rental.loket})</span></div>
+                    <div class="flex justify-between"><span class="text-slate-400">Biaya Rental</span><span class="text-white font-medium">${formatRupiah(rental.biayaRental)}</span></div>
+                    ${tarifTambahan > 0 ? `<div class="flex justify-between text-amber-300"><span>Tarif Tambahan</span><span class="font-medium">${formatRupiah(tarifTambahan)}</span></div>` : ''}
+                    ${tarifTambahanWaktu > 0 ? `<div class="flex justify-between text-cyan-300"><span>Tarif Tambahan Waktu</span><span class="font-medium">${formatRupiah(tarifTambahanWaktu)}</span></div>` : ''}
+                </div>
+                <div class="bg-slate-900/60 p-4 rounded-xl border border-amber-500/30">
+                    <div class="text-xs font-bold text-amber-400 uppercase tracking-wider mb-2 flex items-center justify-between">
+                        <span>Rincian Pesanan Makanan/Minuman</span>
+                        <span class="bg-amber-500/20 px-2 py-0.5 rounded-full">${orders.length} item</span>
+                    </div>
+                    <div class="divide-y divide-slate-700/50">
+                        ${ordersHtml}
+                    </div>
+                    <div class="border-t border-slate-700 mt-3 pt-2 flex justify-between font-bold">
+                        <span class="text-slate-300">Subtotal Kantin</span>
+                        <span class="text-amber-400">${formatRupiah(totalKantin)}</span>
+                    </div>
+                </div>
+                <div class="bg-emerald-500/10 border border-emerald-500/30 p-3 rounded-xl flex justify-between items-center">
+                    <span class="font-bold text-white">Total Tagihan Sementara</span>
+                    <span class="text-lg font-extrabold text-emerald-400">${formatRupiah(grandTotal)}</span>
+                </div>
+            `;
+
+            document.getElementById('rental-detail-actions').innerHTML = `
+                <button onclick="closeRentalDetailModal()" class="flex-1 bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold py-2.5 rounded-xl transition-all">
+                    Tutup
+                </button>
+                ${rental.isPaid ? `
+                <button onclick="closeRentalDetailModal(); addMoreKantinOrder('${rental.loket}')" class="flex-1 bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold py-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5">
+                    <i class="ph-bold ph-plus-circle"></i> Tambah Pesanan
+                </button>
+                ` : `
+                <button onclick="closeRentalDetailModal(); openCheckoutModal(${rental.id})" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold py-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5">
+                    <i class="ph-bold ph-check"></i> Selesai &amp; Bayar
+                </button>
+                `}
+            `;
+
+            const modal = document.getElementById('rental-detail-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeRentalDetailModal() {
+            const modal = document.getElementById('rental-detail-modal');
+            if (modal) {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }
+        }
+
+        function deleteActiveRental(id) {
+            const rental = activeRentals.find(r => r.id === id);
+            if (!rental) return;
+            activeRentals = activeRentals.filter(r => r.id !== id);
+            kantinOrders = kantinOrders.filter(o => o.loket !== rental.loket);
+            delete tvStatus[rental.loket];
+            saveData();
+            renderActiveRentals();
+            renderTVControls();
+            renderBookings();
+            renderKantinOrders();
+            updateRentalPreview();
+            updateKantinLoketOptions();
+            showToast(`Pesanan ${rental.loket} (${rental.nama}) telah dihapus.`, 'info');
+        }
+
+        function addCustomMinutes(id) {
+            const rental = activeRentals.find(r => r.id === id);
+            const inputEl = document.getElementById(`custom-min-${id}`);
+            const minutes = parseInt(inputEl?.value);
+            if (!rental || isNaN(minutes) || minutes <= 0) {
+                showToast('Masukkan jumlah menit terlebih dahulu (contoh: 15).', 'error');
+                return;
+            }
+            const extraJam = minutes / 60;
+            const biayaTambahan = hitungBiayaRental(rental.jenisPS, extraJam);
+            rental.jam += extraJam;
+            rental.tarifTambahanWaktu = (rental.tarifTambahanWaktu || 0) + biayaTambahan;
+            if (inputEl) inputEl.value = '';
+            syncExtraFeeToHistory(rental, 'waktu', biayaTambahan, `Tarif Tambahan Waktu: +${minutes} Menit`);
+            playCashRegisterSound();
+            saveData();
+            renderActiveRentals();
+            renderTVControls();
+            renderHistory();
+            showToast(`Durasi ${rental.loket} (${rental.nama}) ditambah ${minutes} menit (+${formatRupiah(biayaTambahan)}).`, 'info');
+        }
+
+        function addHalfHour(id) {
+            const rental = activeRentals.find(r => r.id === id);
+            if (rental) {
+                const extraJam = 0.5;
+                const biayaTambahan = hitungBiayaRental(rental.jenisPS, extraJam);
+                rental.jam += extraJam;
+                rental.tarifTambahanWaktu = (rental.tarifTambahanWaktu || 0) + biayaTambahan;
+                syncExtraFeeToHistory(rental, 'waktu', biayaTambahan, `Tarif Tambahan Waktu: +30 Menit`);
+                playCashRegisterSound();
+                saveData();
+                renderActiveRentals();
+                renderTVControls();
+                renderHistory();
+                showToast(`Durasi ${rental.loket} (${rental.nama}) ditambah 30 menit.`, 'info');
+            }
+        }
+
+        function addOneHour(id) {
+            const rental = activeRentals.find(r => r.id === id);
+            if (rental) {
+                const biayaTambahan = TARIF_PS[rental.jenisPS] || 0;
+                rental.jam += 1;
+                rental.tarifTambahanWaktu = (rental.tarifTambahanWaktu || 0) + biayaTambahan;
+                syncExtraFeeToHistory(rental, 'waktu', biayaTambahan, `Tarif Tambahan Waktu: +1 Jam`);
+                playCashRegisterSound();
+                saveData();
+                renderActiveRentals();
+                renderTVControls();
+                renderHistory();
+                showToast(`Durasi ${rental.loket} (${rental.nama}) ditambah 1 jam (+${formatRupiah(biayaTambahan)}).`, 'info');
+            }
+        }
+
+        // ==================== SIMPAN WAKTU & AMBIL KEMBALI ====================
+        function saveRentalTime(id) {
+            const rental = activeRentals.find(r => r.id === id);
+            if (!rental) return;
+            const now = Date.now();
+            const startTs = rental.startTimestamp || now;
+            let remainingMs = rental.jam * 60 * 60 * 1000;
+            if (rental.isPaid && rental.startTimestamp) {
+                const endTs = rental.startTimestamp + (rental.jam * 60 * 60 * 1000);
+                remainingMs = Math.max(0, endTs - now);
+            }
+            const sisaJam = Math.max(0, remainingMs / (60 * 60 * 1000));
+            const savedRecord = {
+                id: Date.now(),
+                nama: rental.nama,
+                jenisPS: rental.jenisPS,
+                loket: rental.loket,
+                jam: sisaJam,
+                remainingMs: remainingMs,
+                isPaid: true,
+                biayaRental: rental.biayaRental,
+                startTimestamp: startTs,
+                savedAt: now,
+                savedAtStr: new Date().toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+            };
+            savedTimes.unshift(savedRecord);
+            activeRentals = activeRentals.filter(r => r.id !== id);
+            delete tvStatus[rental.loket];
+            saveData();
+            renderActiveRentals();
+            renderSavedTimes();
+            renderTVControls();
+            renderBookings();
+            updateRentalPreview();
+            updateKantinLoketOptions();
+            showToast(`Sisa waktu ${rental.nama} (${formatCountdown(remainingMs)}) disimpan. Tidak perlu bayar ulang saat dilanjutkan!`, 'info');
+        }
+
+        function cleanupExpiredSavedTimes() {
+            const now = Date.now();
+            const twoDaysMs = 2 * 24 * 60 * 60 * 1000;
+            const beforeCount = savedTimes.length;
+            savedTimes = savedTimes.filter(s => {
+                const refTs = s.startTimestamp || s.savedAt || now;
+                return (now - refTs) <= twoDaysMs;
+            });
+            if (savedTimes.length !== beforeCount) {
+                syncToGoogleSheets();
+            }
+        }
+
+        function resumeSavedTime(id) {
+            cleanupExpiredSavedTimes();
+            const saved = savedTimes.find(s => s.id === id);
+            if (!saved) {
+                renderSavedTimes();
+                showToast('Waktu tersimpan sudah melewati 2 hari sejak mulai rental dan telah otomatis terhapus.', 'error');
+                return;
+            }
+            const now = Date.now();
+            const twoDaysMs = 2 * 24 * 60 * 60 * 1000;
+            const refTs = saved.startTimestamp || saved.savedAt;
+            if (now - refTs > twoDaysMs) {
+                cleanupExpiredSavedTimes();
+                renderSavedTimes();
+                showToast('Waktu tersimpan sudah melewati 2 hari dan dinyatakan HANGUS.', 'error');
+                return;
+            }
+
+            currentResumeSavedId = id;
+            const remainingMs = (typeof saved.remainingMs === 'number')
+                ? saved.remainingMs
+                : (saved.jam * 60 * 60 * 1000);
+
+            document.getElementById('resume-info-nama').textContent = saved.nama;
+            document.getElementById('resume-info-ps').textContent = `${saved.jenisPS} (${saved.loket})`;
+            document.getElementById('resume-info-sisa').textContent = formatCountdown(remainingMs);
+
+            const selectEl = document.getElementById('resume-select-loket');
+            let opts = '';
+            for (let i = 1; i <= 10; i++) {
+                const loketName = `Loket ${i}`;
+                const psLabel = i <= 5 ? 'PS 3' : 'PS 4';
+                const isOccupied = activeRentals.some(r => r.loket === loketName);
+                const selected = loketName === saved.loket && !isOccupied ? 'selected' : '';
+                opts += `<option value="${loketName}" ${isOccupied ? 'disabled class="text-slate-500"' : ''} ${selected}>${loketName} (${psLabel})${isOccupied ? ' - Terisi' : ''}</option>`;
+            }
+            selectEl.innerHTML = opts;
+            const firstAvailable = Array.from(selectEl.options).find(o => !o.disabled);
+            if (selectEl.selectedOptions[0]?.disabled && firstAvailable) {
+                selectEl.value = firstAvailable.value;
+            }
+
+            document.getElementById('resume-extra-hours').value = 0;
+            if (document.getElementById('resume-extra-minutes')) document.getElementById('resume-extra-minutes').value = 0;
+            updateResumeModalCalculation();
+
+            const modal = document.getElementById('resume-saved-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeResumeSavedModal() {
+            currentResumeSavedId = null;
+            const modal = document.getElementById('resume-saved-modal');
+            if (modal) {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }
+        }
+
+        function updateResumeModalCalculation() {
+            const saved = savedTimes.find(s => s.id === currentResumeSavedId);
+            if (!saved) return;
+
+            const targetLoket = document.getElementById('resume-select-loket').value;
+            const targetNum = parseInt(targetLoket.replace('Loket ', '')) || 1;
+            const targetPS = targetNum <= 5 ? 'PS 3' : 'PS 4';
+            const extraHours = parseInt(document.getElementById('resume-extra-hours').value) || 0;
+            const extraMinutes = parseInt(document.getElementById('resume-extra-minutes')?.value) || 0;
+            const totalExtraJam = extraHours + (extraMinutes / 60);
+
+            const remainingMs = (typeof saved.remainingMs === 'number')
+                ? saved.remainingMs
+                : (saved.jam * 60 * 60 * 1000);
+            const sisaJam = remainingMs / (60 * 60 * 1000);
+
+            let diffFee = 0;
+            if (saved.jenisPS === 'PS 3' && targetPS === 'PS 4') {
+                const selisihPerJam = TARIF_PS['PS 4'] - TARIF_PS['PS 3'];
+                diffFee = Math.round(Math.ceil(sisaJam * 2) / 2 * selisihPerJam);
+            }
+
+            const extraFee = totalExtraJam > 0 ? hitungBiayaRental(targetPS, totalExtraJam) : 0;
+            const totalExtra = diffFee + extraFee;
+
+            document.getElementById('resume-fee-diff').textContent = formatRupiah(diffFee);
+            document.getElementById('resume-fee-extra').textContent = formatRupiah(extraFee);
+            document.getElementById('resume-fee-total').textContent = formatRupiah(totalExtra);
+        }
+
+        function confirmResumeSavedTime() {
+            const saved = savedTimes.find(s => s.id === currentResumeSavedId);
+            if (!saved) return;
+
+            const targetLoket = document.getElementById('resume-select-loket').value;
+            if (activeRentals.some(r => r.loket === targetLoket)) {
+                showToast(`${targetLoket} sedang terisi! Pilih loket kosong lain.`, 'error');
+                return;
+            }
+
+            const targetNum = parseInt(targetLoket.replace('Loket ', '')) || 1;
+            const targetPS = targetNum <= 5 ? 'PS 3' : 'PS 4';
+            const extraHours = parseInt(document.getElementById('resume-extra-hours').value) || 0;
+            const extraMinutes = parseInt(document.getElementById('resume-extra-minutes')?.value) || 0;
+            const totalExtraJam = extraHours + (extraMinutes / 60);
+
+            const remainingMs = (typeof saved.remainingMs === 'number')
+                ? saved.remainingMs
+                : (saved.jam * 60 * 60 * 1000);
+            const sisaJam = remainingMs / (60 * 60 * 1000);
+
+            let diffFee = 0;
+            if (saved.jenisPS === 'PS 3' && targetPS === 'PS 4') {
+                const selisihPerJam = TARIF_PS['PS 4'] - TARIF_PS['PS 3'];
+                diffFee = Math.round(Math.ceil(sisaJam * 2) / 2 * selisihPerJam);
+            }
+            const extraFee = totalExtraJam > 0 ? hitungBiayaRental(targetPS, totalExtraJam) : 0;
+            const totalExtraFee = diffFee + extraFee;
+
+            const totalJam = sisaJam + totalExtraJam;
+            const nowTimeStr = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+
+            if (totalExtraFee > 0) {
+                playCashRegisterSound();
+                const ket = [
+                    diffFee > 0 ? `Beralih ${saved.jenisPS} -> ${targetPS}` : '',
+                    totalExtraJam > 0 ? `Tambah ${formatDurasi(totalExtraJam)}` : ''
+                ].filter(Boolean).join(' + ');
+
+                historyTx.unshift({
+                    id: Date.now() + 2,
+                    tanggalIso: new Date().toISOString().split('T')[0],
+                    waktuMulai: nowTimeStr,
+                    waktuSelesai: nowTimeStr,
+                    nama: saved.nama,
+                    loket: targetLoket,
+                    jenisPS: `${targetPS} (Tarif Tambahan)`,
+                    jam: totalExtraJam,
+                    biayaRental: totalExtraFee,
+                    makananList: `Tarif tambahan terpisah: ${ket}`,
+                    totalKantin: 0,
+                    grandTotal: totalExtraFee,
+                    isAdditionalOrder: true
+                });
+            }
+
+            const ketTambahan = [
+                saved.loket !== targetLoket ? `Pindah ${saved.loket} ke ${targetLoket}` : '',
+                diffFee > 0 ? `Selisih ${saved.jenisPS} ke ${targetPS}` : '',
+                totalExtraJam > 0 ? `Tambah ${formatDurasi(totalExtraJam)}` : ''
+            ].filter(Boolean).join(' • ');
+
+            if (saved.loket !== targetLoket) {
+                kantinOrders.forEach(o => {
+                    if (o.loket === saved.loket) {
+                        o.loket = targetLoket;
+                    }
+                });
+            }
+
+            const resumedRental = {
+                id: Date.now(),
+                nama: saved.nama,
+                jenisPS: targetPS,
+                loket: targetLoket,
+                jam: totalJam,
+                biayaRental: saved.biayaRental,
+                tarifTambahan: diffFee,
+                tarifTambahanWaktu: extraFee,
+                keteranganTambahan: ketTambahan,
+                isPaid: true,
+                startTimestamp: Date.now(),
+                waktuMulai: nowTimeStr
+            };
+            activeRentals.push(resumedRental);
+            savedTimes = savedTimes.filter(s => s.id !== saved.id);
+            saveData();
+            renderActiveRentals();
+            renderSavedTimes();
+            renderTVControls();
+            renderBookings();
+            renderKantinOrders();
+            renderHistory();
+            updateRentalPreview();
+            updateKantinLoketOptions();
+            closeResumeSavedModal();
+            showToast(
+                totalExtraFee > 0
+                    ? `${saved.nama} dilanjutkan di ${targetLoket} (${targetPS}). Tarif tambahan terpisah: ${formatRupiah(totalExtraFee)}.`
+                    : `Sisa waktu ${saved.nama} dilanjutkan kembali di ${targetLoket} (${targetPS})!`,
+                'success'
+            );
+        }
+
+        function renderSavedTimes() {
+            cleanupExpiredSavedTimes();
+            const container = document.getElementById('saved-times-container');
+            const badge = document.getElementById('badge-saved-count');
+            if (!container || !badge) return;
+            badge.textContent = `${savedTimes.length} Tersimpan`;
+
+            if (savedTimes.length === 0) {
+                container.innerHTML = `<div class="col-span-full bg-slate-800/40 border border-dashed border-slate-700 rounded-2xl p-6 text-center text-xs text-slate-500">Belum ada waktu rental yang disimpan.</div>`;
+                return;
+            }
+
+            const now = Date.now();
+            const twoDaysMs = 2 * 24 * 60 * 60 * 1000;
+
+            container.innerHTML = savedTimes.map(s => {
+                const refTs = s.startTimestamp || s.savedAt;
+                const sisaJam = Math.max(0, Math.ceil((twoDaysMs - (now - refTs)) / (1000 * 60 * 60)));
+                return `
+                    <div class="bg-slate-800 rounded-2xl p-4 border border-amber-500/40 flex flex-col justify-between">
+                        <div>
+                            <div class="flex justify-between items-start mb-2">
+                                <div>
+                                    <span class="text-[10px] font-bold uppercase text-slate-400">${s.loket} • ${s.jenisPS}</span>
+                                    <h4 class="font-bold text-white text-sm">${s.nama}</h4>
+                                </div>
+                                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400">
+                                    Sisa ${sisaJam} jam batas
+                                </span>
+                            </div>
+                            <div class="text-xs text-slate-300 space-y-1 mb-3">
+                                <div>Sisa Waktu: <strong class="text-white font-mono">${formatCountdown(typeof s.remainingMs === 'number' ? s.remainingMs : s.jam * 3600000)}</strong></div>
+                                <div class="text-[10px] text-emerald-400 font-medium">Sudah Dibayar • Lanjut Sisa Waktu</div>
+                                <div class="text-[10px] text-slate-400">Disimpan: ${s.savedAtStr}</div>
+                                <div class="text-[10px] text-slate-500 italic">*Tidak dapat dihapus, otomatis terhapus &gt;2 hari</div>
+                            </div>
+                        </div>
+                        <button onclick="resumeSavedTime(${s.id})" class="w-full bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold py-2 rounded-xl transition-all flex items-center justify-center gap-1"><i class="ph-bold ph-play"></i> Jalankan Kembali</button>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // ==================== CHECKOUT / PEMBAYARAN ====================
+        function openCheckoutModal(rentalId) {
+            const rental = activeRentals.find(r => r.id === rentalId);
+            if (!rental) return;
+
+            const isAdditional = rental.isPaid;
+            const pendingOrders = kantinOrders.filter(o => o.loket === rental.loket);
+            const orders = isAdditional ? pendingOrders : getUniqueKantinOrdersForRental(rental);
+            const totalKantin = orders.reduce((sum, item) => sum + item.harga, 0);
+            const biayaRentalToCharge = isAdditional ? 0 : rental.biayaRental;
+            const tarifTambahan = rental.tarifTambahan || 0;
+            const tarifTambahanWaktu = rental.tarifTambahanWaktu || 0;
+            const grandTotal = biayaRentalToCharge + tarifTambahan + tarifTambahanWaktu + totalKantin;
+
+            document.getElementById('modal-subtitle').textContent = `${rental.loket} • ${rental.nama} (${rental.jenisPS})${isAdditional ? ' • Tagihan Tambahan' : ''}`;
+            
+            let foodHtml = orders.length > 0 
+                ? orders.map(o => `<div class="flex justify-between text-slate-300 text-xs pl-2 border-l-2 border-amber-500/50"><span>${o.jenis}${o.keterangan ? ` <span class="text-slate-400 italic">[${o.keterangan}]</span>` : ''}</span><span>${formatRupiah(o.harga)}</span></div>`).join('')
+                : `<div class="text-xs text-slate-500 italic pl-2">Tidak ada pesanan kantin</div>`;
+
+            document.getElementById('modal-body').innerHTML = `
+                <div class="bg-slate-900/70 p-4 rounded-xl border border-slate-700 space-y-2">
+                    <div class="flex justify-between font-semibold text-white">
+                        <span>${isAdditional ? 'Rental PS (Sudah Lunas)' : `Rental ${rental.jenisPS} (${formatDurasi(rental.jam)})`}</span>
+                        <span class="${isAdditional ? 'text-slate-500 line-through' : ''}">${formatRupiah(isAdditional ? rental.biayaRental : biayaRentalToCharge)}</span>
+                    </div>
+                    ${tarifTambahan > 0 ? `
+                    <div class="flex justify-between text-xs font-semibold text-amber-300">
+                        <span>Tarif Tambahan${rental.keteranganTambahan ? ` (${rental.keteranganTambahan})` : ''}</span>
+                        <span>${formatRupiah(tarifTambahan)}</span>
+                    </div>
+                    ` : ''}
+                    ${tarifTambahanWaktu > 0 ? `
+                    <div class="flex justify-between text-xs font-semibold text-cyan-300">
+                        <span>Tarif Tambahan Waktu</span>
+                        <span>${formatRupiah(tarifTambahanWaktu)}</span>
+                    </div>
+                    ` : ''}
+                    <div class="pt-2 border-t border-slate-700/70">
+                        <div class="flex justify-between font-semibold text-amber-400 mb-1.5">
+                            <span>${isAdditional ? 'Pesanan Makanan Baru' : 'Pesanan Kantin'} (${orders.length} item)</span>
+                            <span>${formatRupiah(totalKantin)}</span>
+                        </div>
+                        <div class="space-y-1">${foodHtml}</div>
+                    </div>
+                </div>
+                <div class="bg-emerald-500/10 border border-emerald-500/30 p-4 rounded-xl flex justify-between items-center">
+                    <span class="font-bold text-white">${isAdditional ? 'TOTAL TAGIHAN BARU' : 'TOTAL TAGIHAN'}</span>
+                    <span class="text-2xl font-extrabold text-emerald-400">${formatRupiah(grandTotal)}</span>
+                </div>
+            `;
+
+            const confirmBtn = document.getElementById('modal-confirm-btn');
+            confirmBtn.onclick = () => confirmCheckout(rental, orders, totalKantin, grandTotal, isAdditional);
+
+            const printBtn = document.getElementById('modal-print-btn');
+            printBtn.onclick = () => {
+                const items = [
+                    ...(!isAdditional ? [{ label: `Rental ${rental.jenisPS} (${formatDurasi(rental.jam)})`, price: rental.biayaRental }] : []),
+                    ...(tarifTambahan > 0 ? [{ label: `Tarif ${rental.keteranganTambahan || 'Pindah Loket / Tambahan'}`, price: tarifTambahan }] : []),
+                    ...(tarifTambahanWaktu > 0 ? [{ label: 'Tarif Tambahan Waktu', price: tarifTambahanWaktu }] : []),
+                    ...orders.map(o => ({ label: o.keterangan ? `${o.jenis} [${o.keterangan}]` : o.jenis, price: o.harga }))
+                ];
+                printThermalReceipt({
+                    nama: rental.nama,
+                    loket: rental.loket,
+                    konsol: rental.jenisPS,
+                    items,
+                    total: grandTotal
+                });
+            };
+
+            const modal = document.getElementById('receipt-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function confirmCheckout(rental, orders, totalKantin, grandTotal, isAdditional = false) {
+            const waktuSelesai = getNowWITA();
+            const waktuMulaiVal = rental.waktuMulai || waktuSelesai;
+            const todayIso = getTodayIsoWITA();
+            const tarifTambahan = rental.tarifTambahan || 0;
+            const tarifTambahanWaktu = rental.tarifTambahanWaktu || 0;
+            const extraFeeOnly = tarifTambahan + tarifTambahanWaktu;
+
+            if (isAdditional && totalKantin > 0) {
+                const syncedIdx = historyTx.findIndex(t =>
+                    t.loket === rental.loket &&
+                    t.nama === rental.nama &&
+                    t.tanggalIso === todayIso &&
+                    t.isAutoSynced
+                );
+                const newItems = orders.map(o => ({ label: o.keterangan ? `${o.jenis} [${o.keterangan}]` : o.jenis, price: o.harga }));
+                if (syncedIdx !== -1) {
+                    const st = historyTx[syncedIdx];
+                    st.waktuSelesai = waktuSelesai;
+                    st.makananList = newItems.map(m => `${m.label} (${formatRupiah(m.price)})`).join(', ');
+                    st.makananItems = newItems;
+                    st.totalKantin = totalKantin;
+                    st.grandTotal = totalKantin;
+                    delete st.isAutoSynced;
+                } else {
+                    const newTx = {
+                        id: Date.now(),
+                        tanggalIso: todayIso,
+                        waktuMulai: waktuMulaiVal,
+                        waktuSelesai,
+                        nama: rental.nama,
+                        loket: rental.loket,
+                        jenisPS: rental.jenisPS,
+                        jam: 0,
+                        biayaRental: 0,
+                        makananList: orders.length > 0 ? orders.map(o => `${o.jenis}${o.keterangan ? ` [${o.keterangan}]` : ''} (${formatRupiah(o.harga)})`).join(', ') : '-',
+                        makananItems: newItems,
+                        totalKantin: totalKantin,
+                        grandTotal: totalKantin,
+                        isAdditionalOrder: true
+                    };
+                    const parentIdx = historyTx.findIndex(t =>
+                        t.loket === rental.loket &&
+                        t.nama === rental.nama &&
+                        t.tanggalIso === todayIso &&
+                        !t.isAdditionalOrder
+                    );
+                    if (parentIdx !== -1) historyTx.splice(parentIdx + 1, 0, newTx);
+                    else historyTx.unshift(newTx);
+                }
+            } else if (!isAdditional) {
+                const newTx = {
+                    id: Date.now(),
+                    tanggalIso: todayIso,
+                    waktuMulai: waktuMulaiVal,
+                    waktuSelesai,
+                    nama: rental.nama,
+                    loket: rental.loket,
+                    jenisPS: rental.jenisPS,
+                    jam: rental.jam,
+                    biayaRental: rental.biayaRental,
+                    makananList: orders.length > 0 ? orders.map(o => `${o.jenis}${o.keterangan ? ` [${o.keterangan}]` : ''} (${formatRupiah(o.harga)})`).join(', ') : '-',
+                    makananItems: orders.map(o => ({ label: o.keterangan ? `${o.jenis} [${o.keterangan}]` : o.jenis, price: o.harga })),
+                    totalKantin: totalKantin,
+                    grandTotal: rental.biayaRental + totalKantin,
+                    isAdditionalOrder: false
+                };
+                historyTx.unshift(newTx);
+            }
+
+            if (isAdditional) {
+                if (!tvStatus[rental.loket]) {
+                    tvStatus[rental.loket] = { nama: rental.nama, waktuMulai: waktuMulaiVal, waktuSelesai, grandTotal: 0, transactions: [] };
+                }
+                if (!tvStatus[rental.loket].transactions) tvStatus[rental.loket].transactions = [];
+                if (orders.length > 0) {
+                    orders.forEach(o => {
+                        tvStatus[rental.loket].transactions.push({
+                            label: o.keterangan ? `${o.jenis} [${o.keterangan}]` : o.jenis,
+                            price: o.harga,
+                            waktu: waktuSelesai
+                        });
+                    });
+                }
+                tvStatus[rental.loket].grandTotal = (tvStatus[rental.loket].grandTotal || 0) + totalKantin;
+                tvStatus[rental.loket].waktuSelesai = waktuSelesai;
+            } else {
+                const initTxs = [
+                    { label: `Rental ${rental.jenisPS} (${formatDurasi(rental.jam)})`, price: rental.biayaRental, waktu: waktuSelesai },
+                    ...orders.map(o => ({ label: o.keterangan ? `${o.jenis} [${o.keterangan}]` : o.jenis, price: o.harga, waktu: waktuSelesai }))
+                ];
+                tvStatus[rental.loket] = {
+                    nama: rental.nama,
+                    waktuMulai: waktuMulaiVal,
+                    waktuSelesai,
+                    grandTotal: rental.biayaRental + totalKantin,
+                    transactions: initTxs
+                };
+            }
+
+            const rentalObj = activeRentals.find(r => r.id === rental.id);
+            if (rentalObj) {
+                rentalObj.isPaid = true;
+                rentalObj.hasAddedMoreOrders = false;
+                rentalObj.tarifTambahan = 0;
+                rentalObj.tarifTambahanWaktu = 0;
+                if (!rentalObj.startTimestamp) rentalObj.startTimestamp = Date.now();
+            }
+
+            if (isAdditional) {
+                kantinOrders = kantinOrders.filter(o => o.loket !== rental.loket);
+            }
+
+            saveData();
+            closeModal();
+            renderActiveRentals();
+            renderTVControls();
+            renderKantinOrders();
+            renderBookings();
+            renderHistory();
+            renderMemberCards();
+            updateRentalPreview();
+            updateKantinLoketOptions();
+            playCashRegisterSound();
+            showToast(
+                isAdditional
+                    ? (orders.length === 0 && extraFeeOnly > 0
+                        ? `Tarif tambahan ${rental.loket} (${rental.nama}) sebesar ${formatRupiah(extraFeeOnly)} berhasil dibayar!`
+                        : `Tagihan tambahan ${rental.loket} (${rental.nama}) sebesar ${formatRupiah(grandTotal)} lunas!`)
+                    : `Pembayaran ${rental.loket} (${rental.nama}) lunas! Waktu mundur ${formatDurasi(rental.jam)} dimulai.`,
+                'success'
+            );
+        }
+
+        // ==================== KANTIN ====================
+        function updateKantinLoketOptions() {
+            const select = document.getElementById('kantin-loket');
+            const prevSelected = select ? select.value : '';
+            const defaultLokets = Array.from({ length: 10 }, (_, i) => `Loket ${i + 1}`);
+            if (select) {
+                select.innerHTML = defaultLokets.map(loket => {
+                    const active = activeRentals.find(r => r.loket === loket);
+                    const label = active ? `${loket} - ${active.nama} (${active.jenisPS})` : `${loket} (Kosong / Tidak Aktif)`;
+                    return `<option value="${loket}">${label}</option>`;
+                }).join('');
+                if (prevSelected && defaultLokets.includes(prevSelected)) select.value = prevSelected;
+            }
+            const manualSelect = document.getElementById('manual-loket');
+            if (manualSelect) {
+                manualSelect.innerHTML = `<option value="Umum / Takeaway">Umum / Takeaway</option>` + defaultLokets.map(loket => {
+                    const active = activeRentals.find(r => r.loket === loket);
+                    const psType = parseInt(loket.replace('Loket ', '')) <= 5 ? 'PS 3' : 'PS 4';
+                    const label = active ? `${loket} - ${active.nama} (${active.jenisPS})` : `${loket} (${psType})`;
+                    return `<option value="${loket}">${label}</option>`;
+                }).join('');
+            }
+        }
+
+        function updateKantinFormSubtotal() {
+            const qty = Math.max(1, parseInt(document.getElementById('qty-makanan')?.value) || 1);
+            const harga = parseInt(document.getElementById('harga-makanan')?.value) || 0;
+            const el = document.getElementById('kantin-form-subtotal');
+            if (el) el.textContent = formatRupiah(qty * harga);
+        }
+
+        function updateManualFormSubtotal() {
+            const qty = Math.max(1, parseInt(document.getElementById('manual-qty')?.value) || 1);
+            const harga = parseInt(document.getElementById('manual-harga')?.value) || 0;
+            const el = document.getElementById('manual-form-subtotal');
+            if (el) el.textContent = formatRupiah(qty * harga);
+        }
+
+        function quickFillMenu(nama, harga) {
+            document.getElementById('jenis-makanan').value = nama;
+            document.getElementById('harga-makanan').value = harga;
+            updateKantinFormSubtotal();
+        }
+
+        function quickFillManualMenu(nama, harga) {
+            document.getElementById('manual-menu').value = nama;
+            document.getElementById('manual-harga').value = harga;
+            updateManualFormSubtotal();
+        }
+
+        function addManualCartItem() {
+            const menuInput = document.getElementById('manual-menu');
+            const ketInput = document.getElementById('manual-keterangan');
+            const hargaInput = document.getElementById('manual-harga');
+            const qtyInput = document.getElementById('manual-qty');
+            const menu = menuInput.value.trim();
+            const keterangan = ketInput ? ketInput.value.trim() : '';
+            const hargaSatuan = parseInt(hargaInput.value);
+            const qty = Math.max(1, parseInt(qtyInput?.value) || 1);
+
+            if (!menu || isNaN(hargaSatuan) || hargaSatuan <= 0) {
+                showToast('Isi nama menu dan harga terlebih dahulu sebelum menambah pesanan.', 'error');
+                return;
+            }
+
+            const totalHarga = qty * hargaSatuan;
+            const labelBase = qty > 1 ? `${menu} (${qty}x @ ${formatRingkasK(hargaSatuan)})` : `${menu} (1x @ ${formatRingkasK(hargaSatuan)})`;
+            manualCart.push({
+                id: Date.now() + Math.random(),
+                menu: keterangan ? `${labelBase} [${keterangan}]` : labelBase,
+                namaAsli: menu,
+                keterangan,
+                qty,
+                hargaSatuan,
+                harga: totalHarga
+            });
+            menuInput.value = '';
+            if (ketInput) ketInput.value = '';
+            hargaInput.value = '';
+            if (qtyInput) qtyInput.value = 1;
+            updateManualFormSubtotal();
+            renderManualCart();
+            showToast(`${qty}x ${menu} ditambahkan ke daftar pesanan.`, 'info');
+        }
+
+        function removeManualCartItem(itemId) {
+            manualCart = manualCart.filter(item => item.id !== itemId);
+            renderManualCart();
+        }
+
+        function renderManualCart() {
+            const listEl = document.getElementById('manual-cart-items');
+            const totalEl = document.getElementById('manual-cart-total');
+            if (!listEl || !totalEl) return;
+
+            const total = manualCart.reduce((sum, item) => sum + item.harga, 0);
+            totalEl.textContent = formatRupiah(total);
+
+            if (manualCart.length === 0) {
+                listEl.innerHTML = `<div class="text-slate-500 italic text-center py-1">Belum ada item ditambahkan. Klik "Tambah Pesanan".</div>`;
+                return;
+            }
+
+            listEl.innerHTML = manualCart.map(item => `
+                <div class="flex items-center justify-between bg-slate-800/90 border border-slate-700/70 rounded-lg px-2.5 py-1.5">
+                    <span class="text-slate-200 truncate pr-2">${item.menu}</span>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <span class="text-emerald-400 font-semibold">${formatRupiah(item.harga)}</span>
+                        <button type="button" onclick="removeManualCartItem(${item.id})" class="text-rose-400 hover:text-rose-300" title="Hapus item">
+                            <i class="ph-bold ph-x"></i>
+                        </button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        document.getElementById('form-kantin').addEventListener('submit', function(e) {
+            e.preventDefault();
+            const loketSelect = document.getElementById('kantin-loket');
+            const loket = loketSelect ? loketSelect.value : '';
+            const active = activeRentals.find(r => r.loket === loket);
+            if (!active) {
+                showToast(`${loket} belum ada penyewa aktif! Tambahkan penyewa di tab Rental PS dulu.`, 'error');
+                return;
+            }
+            const jenisInput = document.getElementById('jenis-makanan').value.trim();
+            const keterangan = (document.getElementById('keterangan-makanan')?.value || '').trim();
+            const qty = Math.max(1, parseInt(document.getElementById('qty-makanan')?.value) || 1);
+            const hargaSatuan = parseInt(document.getElementById('harga-makanan').value);
+            if (!jenisInput || isNaN(hargaSatuan) || hargaSatuan <= 0) return;
+
+            const totalHarga = qty * hargaSatuan;
+            const jenis = qty > 1 ? `${jenisInput} (${qty}x @ ${formatRingkasK(hargaSatuan)})` : `${jenisInput} (1x @ ${formatRingkasK(hargaSatuan)})`;
+            const waktu = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+            kantinOrders.unshift({
+                id: Date.now(), loket, jenis, namaAsli: jenisInput, keterangan, qty, hargaSatuan, harga: totalHarga, waktu, status: 'Sedang Dibuat'
+            });
+            if (active.isPaid) active.hasAddedMoreOrders = true;
+            saveData(); renderKantinOrders(); renderActiveRentals(); renderHistory();
+            this.reset();
+            if (document.getElementById('qty-makanan')) document.getElementById('qty-makanan').value = 1;
+            updateKantinFormSubtotal();
+            if (loketSelect) loketSelect.value = loket;
+            playReceptionistBell();
+            showToast(`Berhasil menambahkan ${qty}x ${jenisInput} (${formatRupiah(totalHarga)}) ke tagihan ${loket}!`, 'success');
+        });
+
+        document.getElementById('form-kantin-manual').addEventListener('submit', function(e) {
+            e.preventDefault();
+            const nama = document.getElementById('manual-nama').value.trim();
+            const loket = document.getElementById('manual-loket').value;
+            const menuVal = document.getElementById('manual-menu').value.trim();
+            const ketVal = (document.getElementById('manual-keterangan')?.value || '').trim();
+            const hargaSatuanVal = parseInt(document.getElementById('manual-harga').value);
+            const qtyVal = Math.max(1, parseInt(document.getElementById('manual-qty')?.value) || 1);
+
+            if (!nama) return;
+
+            if (menuVal && !isNaN(hargaSatuanVal) && hargaSatuanVal > 0) {
+                const totalHarga = qtyVal * hargaSatuanVal;
+                const labelBase = qtyVal > 1 ? `${menuVal} (${qtyVal}x @ ${formatRingkasK(hargaSatuanVal)})` : `${menuVal} (1x @ ${formatRingkasK(hargaSatuanVal)})`;
+                manualCart.push({
+                    id: Date.now() + Math.random(),
+                    menu: ketVal ? `${labelBase} [${ketVal}]` : labelBase,
+                    namaAsli: menuVal, keterangan: ketVal, qty: qtyVal, hargaSatuan: hargaSatuanVal, harga: totalHarga
+                });
+            }
+
+            if (manualCart.length === 0) {
+                showToast('Tambahkan minimal 1 item menu terlebih dahulu.', 'error');
+                return;
+            }
+
+            const totalHarga = manualCart.reduce((sum, item) => sum + item.harga, 0);
+            const menuSummary = manualCart.map(item => item.menu).join(', ');
+            const itemsCopy = [...manualCart];
+            const waktu = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+            const todayIso = getTodayIsoWITA();
+
+            if (loket !== 'Umum / Takeaway') {
+                const active = activeRentals.find(r => r.loket === loket);
+                if (active) {
+                    itemsCopy.forEach(item => {
+                        kantinOrders.unshift({
+                            id: Date.now() + Math.random(), loket,
+                            jenis: item.namaAsli ? (item.qty > 1 ? `${item.namaAsli} (${item.qty}x @ ${formatRingkasK(item.hargaSatuan)})` : `${item.namaAsli} (1x @ ${formatRingkasK(item.hargaSatuan)})`) : item.menu,
+                            namaAsli: item.namaAsli || item.menu, keterangan: item.keterangan || '', qty: item.qty || 1,
+                            hargaSatuan: item.hargaSatuan || item.harga, harga: item.harga, waktu, status: 'Sedang Dibuat'
+                        });
+                    });
+                    if (active.isPaid) active.hasAddedMoreOrders = true;
+                } else {
+                    kantinManualOrders.unshift({ id: Date.now(), nama, loket, items: itemsCopy, totalHarga, waktu, tanggalIso: todayIso });
+                }
+            } else {
+                kantinManualOrders.unshift({ id: Date.now(), nama, loket, items: itemsCopy, totalHarga, waktu, tanggalIso: todayIso });
+            }
+
+            const receiptItems = itemsCopy.map(item => ({ label: item.menu, price: item.harga }));
+            const newTx = {
+                id: Date.now() + 1, tanggalIso: todayIso, waktuMulai: waktu, waktuSelesai: waktu,
+                nama: `${nama} (Manual)`, loket, jenisPS: 'Kantin Manual', jam: 0, biayaRental: 0,
+                makananList: itemsCopy.map(i => `${i.menu} (${formatRupiah(i.harga)})`).join(', '),
+                makananItems: receiptItems, totalKantin: totalHarga, grandTotal: totalHarga
+            };
+            historyTx.unshift(newTx);
+
+            saveData(); renderActiveRentals(); renderKantinOrders(); renderKantinManualOrders(); renderHistory(); playCashRegisterSound();
+
+            printThermalReceipt({ nama, loket, konsol: 'Kantin Manual', status: 'LUNAS', waktuMulai: waktu, durasi: '-', items: receiptItems, total: totalHarga });
+
+            this.reset();
+            manualCart = [];
+            renderManualCart();
+            if (document.getElementById('manual-qty')) document.getElementById('manual-qty').value = 1;
+            updateManualFormSubtotal();
+            updateKantinLoketOptions();
+            showToast(`Pesanan manual ${nama} (${formatRupiah(totalHarga)}) berhasil dicetak!`, 'success');
+        });
+
+        function renderKantinOrders() {
+            const container = document.getElementById('kantin-orders-by-loket');
+            const badge = document.getElementById('badge-kantin-count');
+            if (badge) badge.textContent = `${kantinOrders.length} Item`;
+            if (!container) return;
+
+            if (kantinOrders.length === 0) {
+                container.innerHTML = `<div class="py-8 text-center text-slate-500 text-sm">Belum ada pesanan kantin aktif.</div>`;
+                return;
+            }
+
+            const grouped = {};
+            kantinOrders.forEach(o => {
+                if (!grouped[o.loket]) grouped[o.loket] = [];
+                grouped[o.loket].push(o);
+            });
+
+            const sortedLokets = Object.keys(grouped).sort((a, b) => {
+                const nA = parseInt(a.replace('Loket ', '')) || 0;
+                const nB = parseInt(b.replace('Loket ', '')) || 0;
+                return nA - nB;
+            });
+
+            const isKantinUser = currentUser && currentUser.role === 'kantin';
+
+            container.innerHTML = sortedLokets.map(loket => {
+                const orders = grouped[loket];
+                const active = activeRentals.find(r => r.loket === loket);
+                const subtotal = orders.reduce((sum, item) => sum + item.harga, 0);
+                const customerName = active ? active.nama : 'Non-aktif';
+                const psType = active ? active.jenisPS : '-';
+
+                return `
+                    <div class="bg-slate-900/70 border border-slate-700 rounded-2xl overflow-hidden">
+                        <div class="px-4 py-3 bg-slate-800/80 border-b border-slate-700 flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-center gap-2">
+                                <span class="px-2.5 py-0.5 rounded-lg bg-blue-500/20 text-blue-400 font-bold text-xs">${loket}</span>
+                                <span class="font-bold text-white text-sm">${customerName}</span>
+                                <span class="text-xs text-slate-400">(${psType})</span>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <span class="text-xs font-bold text-amber-400">${formatRupiah(subtotal)}</span>
+                                ${isKantinUser ? `
+                                <button onclick="markKantinOrderDone('${loket}')" class="bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold px-3 py-1.5 rounded-lg transition-all flex items-center gap-1 shadow">
+                                    <i class="ph-bold ph-check-circle"></i> Selesai / Siap Diantar
+                                </button>
+                                ` : ''}
+                            </div>
+                        </div>
+                        <div class="divide-y divide-slate-800">
+                            ${orders.map(o => `
+                                <div class="px-4 py-2.5 flex items-center justify-between text-xs hover:bg-slate-800/40">
+                                    <div>
+                                        <span class="font-medium text-white">${o.jenis}</span>
+                                        ${o.keterangan ? `<div class="text-[11px] text-amber-300/90 italic mt-0.5">Ket: ${o.keterangan}</div>` : ''}
+                                        <div class="flex items-center gap-2 mt-0.5">
+                                            <span class="text-slate-500">${o.waktu}</span>
+                                            <span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px] font-semibold">${o.status || 'Sedang Dibuat'}</span>
+                                        </div>
+                                    </div>
+                                    <div class="flex items-center gap-3">
+                                        <span class="font-semibold text-amber-400">${formatRupiah(o.harga)}</span>
+                                        <button onclick="deleteKantinOrder(${o.id})" class="text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 p-1.5 rounded-lg transition-colors" title="Hapus pesanan">
+                                            <i class="ph ph-trash"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function markKantinOrderDone(loketName) {
+            const ordersToComplete = kantinOrders.filter(o => o.loket === loketName);
+            if (ordersToComplete.length === 0) return;
+
+            const active = activeRentals.find(r => r.loket === loketName);
+            const customerName = active ? active.nama : 'Penyewa';
+            const psType = active ? active.jenisPS : '-';
+            const todayIso = getTodayIsoWITA();
+            const waktuSelesai = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+            const subtotal = ordersToComplete.reduce((sum, item) => sum + item.harga, 0);
+
+            if (active) {
+                if (!active.servedOrders) active.servedOrders = [];
+                ordersToComplete.forEach(o => {
+                    if (!active.servedOrders.some(existing => existing.id === o.id)) {
+                        active.servedOrders.push(o);
+                    }
+                });
+            }
+
+            kantinHistory.unshift({
+                id: Date.now(), tanggalIso: todayIso, loket: loketName, nama: customerName, jenisPS: psType,
+                waktuSelesai, totalHarga: subtotal,
+                items: ordersToComplete.map(o => ({ jenis: o.jenis, keterangan: o.keterangan || '', harga: o.harga, waktu: o.waktu }))
+            });
+
+            if (active && active.isPaid) {
+                if (!tvStatus[loketName]) {
+                    tvStatus[loketName] = { nama: customerName, waktuMulai: active.waktuMulai || waktuSelesai, waktuSelesai, grandTotal: 0, transactions: [] };
+                }
+                if (!tvStatus[loketName].transactions) tvStatus[loketName].transactions = [];
+                ordersToComplete.forEach(o => {
+                    tvStatus[loketName].transactions.push({ label: o.keterangan ? `${o.jenis} [${o.keterangan}]` : o.jenis, price: o.harga, waktu: waktuSelesai });
+                });
+                tvStatus[loketName].grandTotal = (tvStatus[loketName].grandTotal || 0) + subtotal;
+                tvStatus[loketName].waktuSelesai = waktuSelesai;
+
+                const newTx = {
+                    id: Date.now() + 1, tanggalIso: todayIso, waktuMulai: active.waktuMulai || waktuSelesai, waktuSelesai,
+                    nama: customerName, loket: loketName, jenisPS: psType, jam: 0, biayaRental: 0,
+                    makananList: ordersToComplete.map(o => `${o.jenis}${o.keterangan ? ` [${o.keterangan}]` : ''} (${formatRupiah(o.harga)})`).join(', '),
+                    makananItems: ordersToComplete.map(o => ({ label: o.keterangan ? `${o.jenis} [${o.keterangan}]` : o.jenis, price: o.harga })),
+                    totalKantin: subtotal, grandTotal: subtotal, isAdditionalOrder: true, isAutoSynced: true
+                };
+                const parentIdx = historyTx.findIndex(t => t.loket === loketName && t.nama === customerName && t.tanggalIso === todayIso && !t.isAdditionalOrder);
+                if (parentIdx !== -1) historyTx.splice(parentIdx + 1, 0, newTx);
+                else historyTx.unshift(newTx);
+            }
+
+            kantinOrders = kantinOrders.filter(o => o.loket !== loketName);
+            saveData(); renderKantinOrders(); renderKantinHistory(); renderActiveRentals(); renderTVControls(); renderHistory();
+            speakLoketReminder(loketName, `pesanan ${loketName} telah siap di antar, atas nama ${customerName}`);
+            showToast(`Pesanan ${loketName} (${customerName}) selesai & tersimpan di History Kantin!`, 'success');
+        }
+
+        function deleteKantinOrder(id) {
+            kantinOrders = kantinOrders.filter(o => o.id !== id);
+            saveData(); renderKantinOrders(); renderActiveRentals(); renderHistory();
+            showToast('Pesanan kantin dihapus.', 'info');
+        }
+
+        function renderKantinManualOrders() {
+            const container = document.getElementById('kantin-manual-orders-container');
+            const badge = document.getElementById('badge-kantin-manual-count');
+            if (!container || !badge) return;
+            badge.textContent = `${kantinManualOrders.length} Pemesan`;
+
+            if (kantinManualOrders.length === 0) {
+                container.innerHTML = `<div class="col-span-full py-6 text-center text-slate-500 text-xs">Belum ada pesanan manual (umum / diluar loket).</div>`;
+                return;
+            }
+
+            container.innerHTML = kantinManualOrders.map(m => `
+                <div class="bg-slate-900/70 border border-emerald-500/30 rounded-2xl p-4 flex flex-col justify-between gap-3">
+                    <div>
+                        <div class="flex items-start justify-between gap-2 mb-2">
+                            <div>
+                                <div class="font-bold text-white text-sm">${m.nama}</div>
+                                <div class="text-[11px] text-emerald-400 font-medium">${m.loket} • ${m.waktu}</div>
+                            </div>
+                            <span class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-bold">LUNAS</span>
+                        </div>
+                        <div class="space-y-1 text-xs border-t border-slate-700/60 pt-2">
+                            ${(m.items || []).map(item => `
+                                <div class="flex justify-between text-slate-300">
+                                    <span>${item.menu}</span>
+                                    <span class="font-semibold text-emerald-400">${formatRupiah(item.harga)}</span>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                    <div class="flex items-center justify-between pt-2 border-t border-slate-700/60">
+                        <span class="text-xs font-bold text-white">Total: <span class="text-emerald-400">${formatRupiah(m.totalHarga)}</span></span>
+                        <div class="flex gap-1.5">
+                            <button onclick="reprintManualOrder(${m.id})" class="px-2.5 py-1 rounded-lg bg-blue-600/20 hover:bg-blue-600/40 text-blue-400 border border-blue-500/30 text-[11px] font-semibold flex items-center gap-1">
+                                <i class="ph-bold ph-printer"></i> Cetak
+                            </button>
+                            <button onclick="deleteManualOrder(${m.id})" class="p-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 text-xs" title="Hapus">
+                                <i class="ph ph-trash"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function reprintManualOrder(id) {
+            const m = kantinManualOrders.find(x => x.id === id);
+            if (!m) return;
+            printThermalReceipt({
+                nama: m.nama, loket: m.loket, konsol: 'Kantin Manual', status: 'LUNAS', waktuMulai: m.waktu, durasi: '-',
+                items: (m.items || []).map(i => ({ label: i.menu, price: i.harga })), total: m.totalHarga
+            });
+        }
+
+        function deleteManualOrder(id) {
+            kantinManualOrders = kantinManualOrders.filter(x => x.id !== id);
+            saveData(); renderKantinManualOrders(); showToast('Pesanan manual dihapus.', 'info');
+        }
+
+        function renderKantinHistory() {
+            const container = document.getElementById('kantin-history-container');
+            const badge = document.getElementById('badge-kantin-history-count');
+            const dateInput = document.getElementById('kantin-history-date-filter');
+            const dateLabel = document.getElementById('kantin-history-date-label');
+            if (!container || !badge) return;
+
+            const filterDate = dateInput ? dateInput.value : '';
+            const filtered = filterDate ? kantinHistory.filter(h => (h.tanggalIso || '') === filterDate) : kantinHistory;
+            badge.textContent = `${filtered.length} Selesai`;
+            if (dateLabel) dateLabel.textContent = filterDate ? `Menampilkan tanggal ${filterDate}` : 'Menampilkan semua tanggal';
+
+            if (filtered.length === 0) {
+                container.innerHTML = `<div class="py-6 text-center text-slate-500 text-xs">Belum ada riwayat pesanan kantin yang selesai.</div>`;
+                return;
+            }
+
+            container.innerHTML = filtered.map(h => `
+                <div class="bg-slate-900/60 border border-slate-700 rounded-xl p-3.5 text-xs space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                        <div>
+                            <span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-bold text-[10px]">${h.loket}</span>
+                            <span class="font-bold text-white ml-1">${h.nama}</span>
+                            <span class="text-slate-400 ml-1">(${h.jenisPS})</span>
+                        </div>
+                        <span class="text-slate-400">${h.tanggalIso || '-'} • ${h.waktuSelesai || '-'}</span>
+                    </div>
+                    <div class="divide-y divide-slate-800 border-t border-slate-800 pt-1.5">
+                        ${(h.items || []).map(i => `
+                            <div class="py-1 flex justify-between text-slate-300">
+                                <span>${i.jenis}${i.keterangan ? ` <span class="italic text-slate-400">[${i.keterangan}]</span>` : ''}</span>
+                                <span class="text-amber-400 font-semibold">${formatRupiah(i.harga)}</span>
+                            </div>
+                        `).join('')}
+                    </div>
+                    <div class="flex justify-between font-bold border-t border-slate-700/60 pt-1.5">
+                        <span class="text-slate-300">Subtotal Selesai</span>
+                        <span class="text-emerald-400">${formatRupiah(h.totalHarga || 0)}</span>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function clearKantinHistoryDateFilter() {
+            const el = document.getElementById('kantin-history-date-filter');
+            if (el) el.value = '';
+            renderKantinHistory();
+        }
+
+        // ==================== RIWAYAT, STATS & MODAL ====================
         function updateGlobalStats() {
             const totalRev = historyTx.reduce((sum, tx) => sum + Number(tx.grandTotal || 0), 0);
             const revEl = document.getElementById('header-total-revenue');
@@ -2459,50 +3992,253 @@
             renderHistory();
         }
 
-        function renderActiveRentals() {
-            const badge = document.getElementById('badge-aktif-count');
-            if (badge) badge.textContent = `${activeRentals.length} Aktif`;
+        function printDailyReport() {
+            const filterDate = document.getElementById('history-date-filter')?.value || '';
+            const filtered = filterDate ? historyTx.filter(tx => tx.tanggalIso === filterDate) : historyTx;
+            const total = filtered.reduce((sum, tx) => sum + Number(tx.grandTotal || 0), 0);
+            printThermalReceipt({
+                nama: 'Laporan Harian',
+                loket: 'Semua Loket',
+                konsol: filterDate || 'Semua Tanggal',
+                status: `${filtered.length} Transaksi`,
+                waktuMulai: '-',
+                durasi: '-',
+                items: filtered.slice(0, 30).map(tx => ({ label: `${tx.nama} (${tx.loket})`, price: tx.grandTotal || 0 })),
+                total
+            });
         }
-        function renderSavedTimes() {
-            const badge = document.getElementById('badge-saved-count');
-            if (badge) badge.textContent = `${savedTimes.length} Tersimpan`;
-        }
+
         function renderDailyRentals() {
+            const container = document.getElementById('daily-rentals-container');
             const badge = document.getElementById('badge-harian-count');
             if (badge) badge.textContent = `${dailyRentals.length} Aktif`;
-        }
-        function renderTVControls() {
-            const grid = document.getElementById('tv-control-grid');
-            if (!grid) return;
-            let html = '';
-            for (let i = 1; i <= 10; i++) {
-                const loketName = `Loket ${i}`;
-                const psType = i <= 5 ? 'PS 3' : 'PS 4';
-                const active = activeRentals.find(r => r.loket === loketName);
-                html += `<button type="button" onclick="openTVDetailModal('${loketName}')" class="p-3 rounded-xl border text-left transition-all ${active ? 'bg-blue-600/20 border-blue-500/50' : 'bg-slate-800 border-slate-700 hover:bg-slate-700'}"><div class="text-xs font-bold text-white">${loketName}</div><div class="text-[10px] ${active ? 'text-emerald-400' : 'text-slate-400'} mt-0.5">${psType} • ${active ? 'AKTIF' : 'Kosong'}</div></button>`;
+            if (!container) return;
+            if (dailyRentals.length === 0) {
+                container.innerHTML = `<div class="col-span-full text-center text-slate-500 text-xs py-6 bg-slate-900/40 border border-dashed border-slate-700 rounded-xl">Belum ada sewaan harian aktif.</div>`;
+                return;
             }
-            grid.innerHTML = html;
+            container.innerHTML = dailyRentals.map(d => `
+                <div class="bg-slate-900/70 border border-cyan-500/30 rounded-xl p-4 text-xs space-y-2">
+                    <div class="flex justify-between items-start">
+                        <div>
+                            <div class="font-bold text-white text-sm">${d.nama}</div>
+                            <div class="text-slate-400">${d.alamat || '-'}, RT ${d.rt || '-'} No. ${d.noRumah || '-'}</div>
+                        </div>
+                        <span class="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 font-bold text-[10px]">${d.jenisPS}</span>
+                    </div>
+                    <div class="text-slate-300">Kembali: <strong class="text-amber-400">${d.tanggalSelesai || '-'} ${d.jamMulai || ''}</strong></div>
+                    <div class="flex justify-between font-bold pt-1 border-t border-slate-700/60">
+                        <span class="text-slate-400">Total Tarif</span>
+                        <span class="text-emerald-400">${formatRupiah(d.totalHarga || 0)}</span>
+                    </div>
+                </div>
+            `).join('');
         }
-        function updateKantinLoketOptions() {
-            const select = document.getElementById('kantin-loket');
+
+        function updateHarianPreview() {
+            const ps = document.querySelector('input[name="harian-ps"]:checked')?.value || 'PS 3';
+            const sewaTv = !!document.getElementById('harian-sewa-tv')?.checked;
+            const tglMulai = document.getElementById('harian-tanggal')?.value;
+            const tglSelesai = document.getElementById('harian-tanggal-selesai')?.value;
+            const jamMulai = document.getElementById('harian-jam')?.value || '12:00';
+            let hari = 1;
+            if (tglMulai && tglSelesai) {
+                const d1 = new Date(tglMulai);
+                const d2 = new Date(tglSelesai);
+                hari = Math.max(1, Math.round((d2 - d1) / (1000 * 60 * 60 * 24)));
+            }
+            const base = ps === 'PS 4' ? 120000 : 100000;
+            const total = (base + (sewaTv ? 50000 : 0)) * hari;
+            const hariEl = document.getElementById('harian-preview-hari');
+            const kembaliEl = document.getElementById('harian-preview-kembali');
+            const totalEl = document.getElementById('harian-preview-total');
+            if (hariEl) hariEl.textContent = `${hari} Hari`;
+            if (kembaliEl) kembaliEl.textContent = tglSelesai ? `${tglSelesai} • ${jamMulai} WITA` : '-';
+            if (totalEl) totalEl.textContent = formatRupiah(total);
+        }
+
+        function previewHarianPhoto(input, imgId) {
+            const img = document.getElementById(imgId);
+            if (!img || !input.files || !input.files[0]) return;
+            const reader = new FileReader();
+            reader.onload = (e) => { img.src = e.target.result; img.classList.remove('hidden'); };
+            reader.readAsDataURL(input.files[0]);
+        }
+
+        document.getElementById('form-sewaan-harian')?.addEventListener('submit', async function(e) {
+            e.preventDefault();
+            const nama = document.getElementById('harian-nama').value.trim();
+            const alamat = document.getElementById('harian-alamat').value.trim();
+            const rt = document.getElementById('harian-rt').value.trim();
+            const noRumah = document.getElementById('harian-no-rumah').value.trim();
+            const jenisPS = document.querySelector('input[name="harian-ps"]:checked')?.value || 'PS 3';
+            const sewaTv = !!document.getElementById('harian-sewa-tv').checked;
+            const tanggalMulai = document.getElementById('harian-tanggal').value;
+            const tanggalSelesai = document.getElementById('harian-tanggal-selesai').value;
+            const jamMulai = document.getElementById('harian-jam').value;
+            let hari = 1;
+            if (tanggalMulai && tanggalSelesai) {
+                hari = Math.max(1, Math.round((new Date(tanggalSelesai) - new Date(tanggalMulai)) / (1000 * 60 * 60 * 24)));
+            }
+            const totalHarga = ((jenisPS === 'PS 4' ? 120000 : 100000) + (sewaTv ? 50000 : 0)) * hari;
+            dailyRentals.unshift({
+                id: Date.now(), nama, alamat, rt, noRumah, jenisPS, sewaTv, tanggalMulai, tanggalSelesai, jamMulai, hari, totalHarga
+            });
+            saveData();
+            renderDailyRentals();
+            this.reset();
+            updateHarianPreview();
+            showToast(`Sewaan harian ${nama} berhasil disimpan!`, 'success');
+        });
+
+        function renderMemberCards() {
+            const container = document.getElementById('member-cards-container');
+            const badge = document.getElementById('badge-member-count');
+            if (!container) return;
+            const map = new Map();
+            historyTx.forEach(tx => {
+                if (tx.isAdditionalOrder || tx.isBookingDp || !tx.nama || !tx.jam) return;
+                const cleanName = String(tx.nama).replace(/\s*\(Free Member 1 Jam\)/i, '').trim();
+                const key = cleanName.toLowerCase();
+                if (!map.has(key)) map.set(key, { key, nama: cleanName, totalJam: 0 });
+                const entry = map.get(key);
+                const resetHours = Number(memberResetState[key]?.resetHours || 0);
+                entry.totalJam += Number(tx.jam || 0);
+                entry.resetHours = resetHours;
+            });
+            const members = Array.from(map.values()).map(m => {
+                const effectiveHours = Math.max(0, m.totalJam - (m.resetHours || 0));
+                const stars = Math.min(10, Math.floor(effectiveHours / 2));
+                return { ...m, effectiveHours, stars };
+            }).sort((a, b) => b.stars - a.stars || b.effectiveHours - a.effectiveHours);
+
+            if (badge) badge.textContent = `${members.length} Member`;
+            if (members.length === 0) {
+                container.innerHTML = `<div class="col-span-full text-center text-slate-500 text-xs py-8 bg-slate-800/40 border border-dashed border-slate-700 rounded-2xl">Belum ada data member.</div>`;
+                return;
+            }
+            container.innerHTML = members.map(m => {
+                const colorClass = m.stars >= 10 ? 'border-emerald-500/60 bg-emerald-500/5' : m.stars >= 5 ? 'border-amber-500/50 bg-amber-500/5' : 'border-rose-500/40 bg-rose-500/5';
+                const badgeColor = m.stars >= 10 ? 'bg-emerald-500/20 text-emerald-400' : m.stars >= 5 ? 'bg-amber-500/20 text-amber-400' : 'bg-rose-500/20 text-rose-400';
+                return `
+                    <div class="rounded-2xl p-5 border ${colorClass} space-y-3">
+                        <div class="flex items-start justify-between">
+                            <div>
+                                <div class="font-bold text-white text-base">${m.nama}</div>
+                                <div class="text-xs text-slate-400">Total bermain: ${m.effectiveHours.toFixed(1)} jam</div>
+                            </div>
+                            <span class="px-2.5 py-1 rounded-full text-xs font-bold ${badgeColor}">${m.stars} / 10 ★</span>
+                        </div>
+                        <div class="flex gap-1">${Array.from({ length: 10 }, (_, i) => `<i class="ph-fill ph-star ${i < m.stars ? 'text-amber-400' : 'text-slate-700'} text-sm"></i>`).join('')}</div>
+                        <div class="flex gap-2 pt-1">
+                            ${m.stars >= 10 ? `<button onclick="activateMemberFreeMode('${m.key}', '${m.nama.replace(/'/g, "\\'")}')" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold py-2 rounded-xl transition-all">Klaim Free 1 Jam</button>` : ''}
+                            <button onclick="openMemberPrintModal('${m.key}', '${m.nama.replace(/'/g, "\\'")}')" class="flex-1 bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold py-2 rounded-xl transition-all flex items-center justify-center gap-1"><i class="ph-bold ph-printer"></i> Cetak QRIS</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function activateMemberFreeMode(key, nama) {
+            memberFreeMode = { memberKey: key, nama };
+            switchTab('rental');
+            document.getElementById('nama-penyewa').value = nama;
+            document.getElementById('jumlah-jam').value = 1;
+            document.getElementById('jumlah-menit').value = 0;
+            const textEl = document.getElementById('active-member-free-text');
+            if (textEl) textEl.textContent = `Mode Free Member 1 Jam aktif untuk ${nama}`;
+            updateRentalPreview();
+            showToast(`Mode Free Member 1 Jam aktif untuk ${nama}!`, 'success');
+        }
+
+        function cancelMemberFreeMode() {
+            memberFreeMode = null;
+            updateRentalPreview();
+        }
+
+        function resetMemberByKey(key) {
+            if (!key) return;
+            const total = historyTx.filter(tx => !tx.isAdditionalOrder && !tx.isBookingDp && String(tx.nama || '').replace(/\s*\(Free Member 1 Jam\)/i, '').trim().toLowerCase() === key)
+                .reduce((sum, tx) => sum + Number(tx.jam || 0), 0);
+            memberResetState[key] = { resetHours: total, resetAt: Date.now() };
+        }
+
+        function openMemberPrintModal(key, nama) {
+            currentPrintMemberKey = key;
+            document.getElementById('mp-nama').value = nama;
+            updateMemberPrintLoketOptions();
+            const m = document.getElementById('member-print-modal');
+            if (m) { m.classList.remove('hidden'); m.classList.add('flex'); }
+        }
+        function closeMemberPrintModal() {
+            const m = document.getElementById('member-print-modal');
+            if (m) { m.classList.add('hidden'); m.classList.remove('flex'); }
+        }
+        function updateMemberPrintLoketOptions() {
+            const ps = document.getElementById('mp-ps')?.value || 'PS 3';
+            const select = document.getElementById('mp-loket');
             if (!select) return;
+            const start = ps === 'PS 3' ? 1 : 6;
             let html = '';
-            for (let i = 1; i <= 10; i++) html += `<option value="Loket ${i}">Loket ${i}</option>`;
+            for (let i = start; i < start + 5; i++) html += `<option value="Loket ${i}">Loket ${i}</option>`;
             select.innerHTML = html;
         }
-        function renderKantinOrders() {
-            const badge = document.getElementById('badge-kantin-count');
-            if (badge) badge.textContent = `${kantinOrders.length} Item`;
+        document.getElementById('form-member-print')?.addEventListener('submit', function(e) {
+            e.preventDefault();
+            const nama = document.getElementById('mp-nama').value.trim();
+            const code = `MELISAPS-MEMBER-${(currentPrintMemberKey || nama).toUpperCase().replace(/[^A-Z0-9]/g, '')}-${Date.now().toString().slice(-4)}`;
+            memberCardConfigs[currentPrintMemberKey || nama.toLowerCase()] = { nama, code, ps: document.getElementById('mp-ps').value, loket: document.getElementById('mp-loket').value };
+            saveData();
+            const box = document.getElementById('mp-qr-preview-box');
+            const canvas = document.getElementById('mp-qr-canvas');
+            const text = document.getElementById('mp-qr-code-text');
+            if (box && canvas && text) {
+                canvas.innerHTML = '';
+                new QRCode(canvas, { text: code, width: 160, height: 160 });
+                text.textContent = code;
+                box.classList.remove('hidden');
+            }
+            const printBtn = document.getElementById('mp-btn-cetak');
+            if (printBtn) { printBtn.disabled = false; printBtn.className = 'flex-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold py-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5'; }
+            showToast('Kartu member disimpan & QRIS siap dicetak!', 'success');
+        });
+        function executePrintMemberCardPDF() { window.print(); }
+
+        function openMemberScannerModal() {
+            const modal = document.getElementById('member-scanner-modal');
+            if (!modal) return;
+            modal.classList.remove('hidden'); modal.classList.add('flex');
+            if (typeof Html5Qrcode !== 'undefined') {
+                memberQrScannerInstance = new Html5Qrcode('member-qr-reader');
+                memberQrScannerInstance.start(
+                    { facingMode: 'environment' },
+                    { fps: 10, qrbox: { width: 220, height: 220 } },
+                    (decodedText) => { closeMemberScannerModal(); handleScannedMemberQR(decodedText); },
+                    () => {}
+                ).catch(() => {
+                    document.getElementById('member-scanner-status').textContent = 'Kamera tidak tersedia. Gunakan input manual.';
+                });
+            }
         }
-        function renderKantinManualOrders() {
-            const badge = document.getElementById('badge-kantin-manual-count');
-            if (badge) badge.textContent = `${kantinManualOrders.length} Pemesan`;
+        function closeMemberScannerModal() {
+            if (memberQrScannerInstance) {
+                memberQrScannerInstance.stop().catch(() => {}).finally(() => { memberQrScannerInstance.clear(); memberQrScannerInstance = null; });
+            }
+            const modal = document.getElementById('member-scanner-modal');
+            if (modal) { modal.classList.add('hidden'); modal.classList.remove('flex'); }
         }
-        function renderKantinHistory() {
-            const badge = document.getElementById('badge-kantin-history-count');
-            if (badge) badge.textContent = `${kantinHistory.length} Selesai`;
+        function handleScannedMemberQR(code) {
+            const clean = String(code || '').trim();
+            if (!clean) { showMemberQrResultModal(false, 'Barcode Gagal', 'Kode QRIS kosong.'); return; }
+            const found = Object.values(memberCardConfigs).find(c => c.code === clean);
+            if (!found) { showMemberQrResultModal(false, 'Member Tidak Ditemukan', 'Kode QRIS tidak cocok dengan kartu member terdaftar.'); return; }
+            showMemberQrResultModal(true, 'Member Terverifikasi!', `Kartu member milik ${found.nama} valid (${found.ps} • ${found.loket}).`);
         }
-        function renderMemberCards() {}
+
+        function closeHistoryFoodModal() {
+            const m = document.getElementById('history-food-modal');
+            if (m) { m.classList.add('hidden'); m.classList.remove('flex'); }
+        }
         function closeModal() {
             const m = document.getElementById('receipt-modal');
             if (m) { m.classList.add('hidden'); m.classList.remove('flex'); }
@@ -2556,7 +4292,16 @@
         (function init() {
             updateRentalPreview();
             updateKantinLoketOptions();
+            renderActiveRentals();
+            renderSavedTimes();
             renderTVControls();
+            renderKantinOrders();
+            renderKantinManualOrders();
+            renderKantinHistory();
+            renderDailyRentals();
+            renderBookings();
+            renderCancelledBookingsAlert();
+            renderAdminQrisBookingPreview();
             applyRoleAndShowApp();
             if (currentUser) loadFromGoogleSheets();
             setInterval(() => {
