@@ -1071,6 +1071,45 @@
         </div>
     </div>
 
+    <!-- Modal Hapus Booking oleh Admin (Kirim WA + Alasan Manual) -->
+    <div id="admin-cancel-booking-modal" class="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-[60] hidden items-center justify-center p-4">
+        <div class="bg-slate-800 border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl animate-fade-in">
+            <div class="flex items-center justify-between border-b border-slate-700 pb-3 mb-4">
+                <div>
+                    <h3 class="text-lg font-bold text-white flex items-center gap-2">
+                        <i class="ph-fill ph-warning-circle text-rose-400"></i>
+                        Pembatalan Booking oleh Admin
+                    </h3>
+                    <p id="admin-cancel-booking-subtitle" class="text-xs text-slate-400 mt-0.5">-</p>
+                </div>
+                <button type="button" onclick="closeAdminCancelBookingModal()" class="text-slate-400 hover:text-white transition-colors">
+                    <i class="ph-bold ph-x text-xl"></i>
+                </button>
+            </div>
+            <div class="space-y-3 text-xs mb-5">
+                <div id="admin-cancel-booking-info" class="bg-slate-900/70 border border-slate-700 rounded-xl p-3 space-y-1 text-slate-300"></div>
+                <div>
+                    <label for="admin-cancel-reason" class="block text-xs font-medium text-slate-300 mb-1.5">Alasan Admin</label>
+                    <textarea id="admin-cancel-reason" rows="3" placeholder="Ketik alasan pembatalan oleh admin..." class="w-full bg-slate-900 border border-slate-700 rounded-xl p-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-rose-500"></textarea>
+                </div>
+                <p class="text-[11px] text-amber-300/90 leading-relaxed">
+                    Klik <strong>Kirim Pesan WhatsApp</strong> untuk mengirim pemberitahuan pembatalan ke penyewa. Setelah pesan dikirim, klik <strong>Hapus Jadwal Booking</strong> untuk menghapus jadwal dan mengurangi nominal DP dari Total Omset &amp; Laporan.
+                </p>
+            </div>
+            <div class="flex flex-col gap-2">
+                <button type="button" onclick="sendAdminCancelBookingWA()" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold py-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5">
+                    <i class="ph-fill ph-whatsapp-logo text-base"></i> Kirim Pesan WhatsApp
+                </button>
+                <div class="flex gap-2">
+                    <button type="button" onclick="closeAdminCancelBookingModal()" class="flex-1 bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold py-2.5 rounded-xl transition-all">Batal</button>
+                    <button type="button" onclick="confirmAdminDeleteBooking()" class="flex-1 bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold py-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5">
+                        <i class="ph-bold ph-trash"></i> Hapus Jadwal Booking
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <script>
         const GOOGLE_SHEETS_API_URL = 'https://script.google.com/macros/s/AKfycbweVglZy3NqqpZwcSYcAF2YVTGsbok59AZxMTDM0yJ8sCg8UBPhGBE7P_ds_L1C-wKD/exec';
 
@@ -1420,9 +1459,13 @@
             box.classList.remove('hidden');
             box.innerHTML = cancelledBookings.map(c => {
                 const waNumber = formatWaNumber(c.noHp || c.danaNumber || '');
-                const kodeDisplay = c.kodeBooking ? `#${c.kodeBooking}` : '-';
+                const kodeDisplay = c.kodeBooking ? `#${String(c.kodeBooking).replace(/^#/, '')}` : '-';
+                const hariTanggalDisplay = c.tanggal ? formatTanggalBooking(c.tanggal) : '-';
+                const jamMulaiDisplay = c.jamMulai ? `${String(c.jamMulai).replace(':', '.')} WITA` : '-';
+                const durasiDisplay = formatDurasiSuara(c.jam || 1);
                 const danaRefundDisplay = c.danaNumber || c.noHp || '-';
-                const templateMsg = `halo ${c.nama} kami telah melihat bahwa anda telah melakukan pembatalan booking dengan kode booking (${kodeDisplay}). Kami akan melakukan refund dana DP anda dengan nomor Dana ${danaRefundDisplay}. Terimakasih`;
+                const alasanPenyewaDisplay = c.reason || '-';
+                const templateMsg = `halo ${c.nama} Kami *Melisa PlayStation* menerima pesan bahwa anda melakukan pembatalan booking dengan rincian booking sebagai berikut : \nkode booking : ${kodeDisplay}\nNama : ${c.nama}\nHari / tanggal : ${hariTanggalDisplay}\nLoket : ${c.loket}\nJam mulai booking: ${jamMulaiDisplay}\nDurasi bermain : ${durasiDisplay}\nNomor Dana / nomor rekening & jenis bank : ${danaRefundDisplay}\nAlasan penyewa : ${alasanPenyewaDisplay}\n\nTerimakasih telah bermain di Melisa PlayStation, sampai bertemu kembali.`;
                 const waUrl = `https://wa.me/${waNumber}?text=${encodeURIComponent(templateMsg)}`;
                 return `
                 <div class="bg-rose-500/10 border border-rose-500/40 rounded-xl p-3 text-xs space-y-1.5">
@@ -1900,6 +1943,7 @@
         let memberQrScannerInstance = null;
         let bookingQrScannerInstance = null;
         let currentScanBookingId = null;
+        let currentAdminCancelBookingId = null;
         let tvModalInterval = null;
         let currentResumeSavedId = null;
         let currentMoveRentalId = null;
@@ -2250,9 +2294,117 @@
 
         function deleteBooking(id) {
             const target = bookings.find(item => String(item.id) === String(id));
-            if (target) deleteBookingImageFromDrive(target);
-            bookings = bookings.filter(item => String(item.id) !== String(id));
-            saveData(); renderBookings(); showToast('Booking dihapus & foto di Google Drive otomatis terhapus.', 'info');
+            if (!target) return;
+            currentAdminCancelBookingId = id;
+            const loketNum = parseInt(String(target.loket || '').replace('Loket ', ''), 10) || 0;
+            const kodeDisplay = target.kodeBooking ? `#${String(target.kodeBooking).replace(/^#/, '')}` : `#${loketNum}.${target.urutan || 1}`;
+            const hariTanggalDisplay = target.tanggal ? formatTanggalBooking(target.tanggal) : '-';
+            const jamMulaiDisplay = target.jamMulai ? `${String(target.jamMulai).replace(':', '.')} WITA` : '-';
+            const durasiDisplay = formatDurasiSuara(target.jam || 1);
+            const dpNominal = target.dpNominal || 0;
+
+            const subEl = document.getElementById('admin-cancel-booking-subtitle');
+            if (subEl) subEl.textContent = `${target.nama} • ${target.loket}`;
+            const infoEl = document.getElementById('admin-cancel-booking-info');
+            if (infoEl) {
+                infoEl.innerHTML = `
+                    <div><strong>Kode booking:</strong> <span class="font-mono text-indigo-300">${kodeDisplay}</span></div>
+                    <div><strong>Nama:</strong> ${target.nama}</div>
+                    <div><strong>Hari / tanggal:</strong> ${hariTanggalDisplay}</div>
+                    <div><strong>Loket:</strong> ${target.loket}</div>
+                    <div><strong>Jam mulai booking:</strong> ${jamMulaiDisplay}</div>
+                    <div><strong>Durasi bermain:</strong> ${durasiDisplay}</div>
+                    ${target.noHp ? `<div><strong>No. WhatsApp:</strong> ${target.noHp}</div>` : ''}
+                    ${dpNominal > 0 ? `<div><strong>Nominal DP:</strong> <span class="text-emerald-400 font-bold">${formatRupiah(dpNominal)}</span></div>` : ''}
+                `;
+            }
+            const reasonEl = document.getElementById('admin-cancel-reason');
+            if (reasonEl) reasonEl.value = '';
+            const modal = document.getElementById('admin-cancel-booking-modal');
+            if (modal) {
+                modal.classList.remove('hidden');
+                modal.classList.add('flex');
+            }
+        }
+
+        function closeAdminCancelBookingModal() {
+            currentAdminCancelBookingId = null;
+            const modal = document.getElementById('admin-cancel-booking-modal');
+            if (modal) {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }
+        }
+
+        function sendAdminCancelBookingWA() {
+            const target = bookings.find(item => String(item.id) === String(currentAdminCancelBookingId));
+            if (!target) return;
+            const reason = String(document.getElementById('admin-cancel-reason')?.value || '').trim();
+            if (!reason) {
+                showToast('Silakan ketik alasan pembatalan oleh admin terlebih dahulu.', 'error');
+                document.getElementById('admin-cancel-reason')?.focus();
+                return;
+            }
+            const loketNum = parseInt(String(target.loket || '').replace('Loket ', ''), 10) || 0;
+            const kodeDisplay = target.kodeBooking ? `#${String(target.kodeBooking).replace(/^#/, '')}` : `#${loketNum}.${target.urutan || 1}`;
+            const hariTanggalDisplay = target.tanggal ? formatTanggalBooking(target.tanggal) : '-';
+            const jamMulaiDisplay = target.jamMulai ? `${String(target.jamMulai).replace(':', '.')} WITA` : '-';
+            const durasiDisplay = formatDurasiSuara(target.jam || 1);
+            const waNumber = formatWaNumber(target.noHp || target.danaNumber || '');
+            const msg = `halo ${target.nama} Kami *Melisa PlayStation* telah melakukan pembatalan booking milik anda dengan rincian booking sebagai berikut : \nKode booking : ${kodeDisplay}\nNama : ${target.nama}\nHari / tanggal : ${hariTanggalDisplay}\nLoket : ${target.loket}\nJam mulai booking: ${jamMulaiDisplay}\nDurasi bermain : ${durasiDisplay}\nAlasan admin : ${reason}\n\nTerimakasih telah bermain di Melisa PlayStation, sampai bertemu kembali.`;
+            const waUrl = `https://wa.me/${waNumber}?text=${encodeURIComponent(msg)}`;
+            window.open(waUrl, '_blank', 'noopener');
+            showToast('Dialihkan ke WhatsApp penyewa. Setelah pesan dikirim, klik "Hapus Jadwal Booking".', 'info');
+        }
+
+        function confirmAdminDeleteBooking() {
+            const target = bookings.find(item => String(item.id) === String(currentAdminCancelBookingId));
+            if (!target) {
+                closeAdminCancelBookingModal();
+                return;
+            }
+            deleteBookingImageFromDrive(target);
+
+            const normalizedKode = String(target.kodeBooking || '').replace(/^#/, '').trim().toLowerCase();
+            const normalizedNama = String(target.nama || '').trim().toLowerCase();
+            const targetDp = Number(target.dpNominal || 0);
+
+            historyTx = historyTx.filter(tx => {
+                if (!tx) return true;
+                if (target.dpTxId && Number(tx.id) === Number(target.dpTxId)) return false;
+
+                const txKode = String(tx.kodeBooking || '').replace(/^#/, '').trim().toLowerCase();
+                const txNama = String(tx.nama || '').trim().toLowerCase();
+                const txMakanan = String(tx.makananList || '').toLowerCase();
+                const txJenisPs = String(tx.jenisPS || '').toLowerCase();
+                const isDpTx = Boolean(
+                    tx.isBookingDp ||
+                    txNama.includes('dp booking') ||
+                    txMakanan.includes('dp booking') ||
+                    txJenisPs.includes('dp booking')
+                );
+
+                if (normalizedKode && isDpTx && (
+                    txKode === normalizedKode ||
+                    txNama.includes(`#${normalizedKode}`) ||
+                    txNama.includes(normalizedKode) ||
+                    txMakanan.includes(`#${normalizedKode}`) ||
+                    txMakanan.includes(normalizedKode)
+                )) return false;
+
+                if (isDpTx && normalizedNama && txNama.includes(normalizedNama)) {
+                    if (targetDp <= 0 || Number(tx.grandTotal || tx.biayaRental || 0) === targetDp) return false;
+                }
+                return true;
+            });
+
+            bookings = bookings.filter(item => String(item.id) !== String(target.id));
+            closeAdminCancelBookingModal();
+            updateGlobalStats();
+            renderBookings();
+            renderHistory();
+            saveData();
+            showToast('Jadwal booking dihapus, Total Omset & Laporan berkurang, dan foto di Google Drive terhapus.', 'success');
         }
 
         function openBookingScannerModal(bookingId) {
